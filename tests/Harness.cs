@@ -95,7 +95,7 @@ internal static class Harness
         Send("p");
         Check(WaitForLine("int = 99999"), "write landed: target reports int = 99999");
 
-        // Freeze: the target increments, the poke must win.
+        // Freeze on: the target increments, the repeated poke must win.
         Send("+");
         for (int i = 0; i < 20; i++)
         {
@@ -104,6 +104,14 @@ internal static class Harness
         }
         Send("p");
         Check(WaitForLine("int = 99999"), "freeze held the value against the target's increment");
+
+        // Freeze off: the same entry must now be left alone, mirroring an unticked
+        // row in the saved table. Nothing re-writes, so the increment sticks.
+        Send("+");
+        Thread.Sleep(300);
+        Send("p");
+        Check(WaitForLine("int = 100000"),
+              "unfrozen entry is not re-written: target's increment sticks");
     }
 
     // -----------------------------------------------------------------

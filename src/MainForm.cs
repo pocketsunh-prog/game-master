@@ -8,12 +8,17 @@ using System.Windows.Forms;
 
 namespace GameMaster
 {
+    /// <summary>
+    /// An address saved out of the scan results. It is re-written every freeze tick
+    /// only while <see cref="Frozen"/> is set; unfrozen entries are just bookmarks.
+    /// </summary>
     internal sealed class FrozenEntry
     {
         public long     Address;
         public ScanType Type;
         public byte[]   Data;
         public string   Text;
+        public bool     Frozen;
     }
 
     internal sealed class MainForm : Form
@@ -32,7 +37,6 @@ namespace GameMaster
         private bool     _scanning;
 
         private readonly List<FrozenEntry> _frozen = new List<FrozenEntry>();
-        private long _selectedAddress = -1;
 
         // -- process bar --
         private ComboBox _cboProcess;
@@ -50,14 +54,9 @@ namespace GameMaster
         // -- results --
         private ListView _lvResults;
 
-        // -- edit panel --
-        private TextBox  _txtAddress, _txtCurrent, _txtNewValue;
-        private Button   _btnWrite;
-        private CheckBox _chkFreeze;
-
-        // -- frozen --
-        private ListBox _lstFrozen;
-        private Button  _btnRemoveFrozen;
+        // -- saved / frozen table --
+        private ListView _lvFrozen;
+        private Button   _btnRemoveFrozen, _btnClearFrozen;
 
         // Fully qualified: System.Threading is also in scope and defines a Timer.
         private System.Windows.Forms.Timer _refreshTimer;   // repaints visible values
@@ -232,9 +231,16 @@ namespace GameMaster
             grpScan.Controls.Add(_lblFound);
 
             // ---------------- results ----------------
+            Label lblResults = new Label();
+            lblResults.Text = "Scan results  -  click a row to set its value";
+            lblResults.Location = new Point(12, 214);
+            lblResults.Size = new Size(400, 18);
+            lblResults.ForeColor = Color.DimGray;
+            Controls.Add(lblResults);
+
             _lvResults = new ListView();
-            _lvResults.Location = new Point(10, 216);
-            _lvResults.Size = new Size(560, 300);
+            _lvResults.Location = new Point(10, 234);
+            _lvResults.Size = new Size(860, 216);
             _lvResults.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
                                 AnchorStyles.Left | AnchorStyles.Right;
             _lvResults.View = View.Details;
@@ -247,104 +253,66 @@ namespace GameMaster
             _lvResults.VirtualMode = true;
             _lvResults.VirtualListSize = 0;
             _lvResults.RetrieveVirtualItem += OnRetrieveVirtualItem;
-            _lvResults.ItemActivate += OnResultActivate;
-            _lvResults.Columns.Add("Address", 150, HorizontalAlignment.Left);
-            _lvResults.Columns.Add("Value", 130, HorizontalAlignment.Left);
-            _lvResults.Columns.Add("Previous", 130, HorizontalAlignment.Left);
+            // Click, not double-click: the user asked for a single click to open the editor.
+            _lvResults.MouseClick += OnResultClick;
+            _lvResults.KeyDown += OnResultKeyDown;
+            _lvResults.Columns.Add("Address", 160, HorizontalAlignment.Left);
+            _lvResults.Columns.Add("Value", 140, HorizontalAlignment.Left);
+            _lvResults.Columns.Add("Previous", 140, HorizontalAlignment.Left);
             Controls.Add(_lvResults);
 
-            // ---------------- frozen list ----------------
+            // ---------------- saved / frozen table ----------------
             GroupBox grpFrozen = new GroupBox();
-            grpFrozen.Text = "Frozen addresses";
-            grpFrozen.Location = new Point(578, 216);
-            grpFrozen.Size = new Size(292, 300);
-            grpFrozen.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right;
+            grpFrozen.Text = "Saved addresses  -  click a row to change its value";
+            grpFrozen.Location = new Point(10, 458);
+            grpFrozen.Size = new Size(860, 162);
+            grpFrozen.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(grpFrozen);
 
-            _lstFrozen = new ListBox();
-            _lstFrozen.Location = new Point(10, 22);
-            _lstFrozen.Size = new Size(272, 236);
-            _lstFrozen.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
-                                AnchorStyles.Left | AnchorStyles.Right;
-            _lstFrozen.KeyDown += OnFrozenKeyDown;
-            grpFrozen.Controls.Add(_lstFrozen);
+            _lvFrozen = new ListView();
+            _lvFrozen.Location = new Point(10, 22);
+            _lvFrozen.Size = new Size(840, 100);
+            _lvFrozen.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
+                               AnchorStyles.Left | AnchorStyles.Right;
+            _lvFrozen.View = View.Details;
+            _lvFrozen.FullRowSelect = true;
+            _lvFrozen.GridLines = true;
+            _lvFrozen.HideSelection = false;
+            _lvFrozen.MultiSelect = false;
+            _lvFrozen.CheckBoxes = true;          // the checkbox is the freeze toggle
+            _lvFrozen.Columns.Add("Freeze", 60, HorizontalAlignment.Left);
+            _lvFrozen.Columns.Add("Address", 160, HorizontalAlignment.Left);
+            _lvFrozen.Columns.Add("Type", 120, HorizontalAlignment.Left);
+            _lvFrozen.Columns.Add("Value", 140, HorizontalAlignment.Left);
+            _lvFrozen.Columns.Add("Current", 140, HorizontalAlignment.Left);
+            _lvFrozen.MouseClick += OnFrozenClick;
+            _lvFrozen.KeyDown += OnFrozenKeyDown;
+            _lvFrozen.ItemChecked += OnFrozenItemChecked;
+            grpFrozen.Controls.Add(_lvFrozen);
 
             _btnRemoveFrozen = new Button();
-            _btnRemoveFrozen.Text = "Remove selected";
-            _btnRemoveFrozen.Location = new Point(10, 264);
-            _btnRemoveFrozen.Size = new Size(140, 26);
+            _btnRemoveFrozen.Text = "Remove";
+            _btnRemoveFrozen.Location = new Point(10, 128);
+            _btnRemoveFrozen.Size = new Size(96, 26);
             _btnRemoveFrozen.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _btnRemoveFrozen.Click += delegate { RemoveSelectedFrozen(); };
             grpFrozen.Controls.Add(_btnRemoveFrozen);
 
-            // ---------------- edit panel ----------------
-            GroupBox grpEdit = new GroupBox();
-            grpEdit.Text = "Selected address  (double-click a result)";
-            grpEdit.Location = new Point(10, 524);
-            grpEdit.Size = new Size(860, 96);
-            grpEdit.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            Controls.Add(grpEdit);
-
-            Label lblAddr = new Label();
-            lblAddr.Text = "Address:";
-            lblAddr.Location = new Point(12, 30);
-            lblAddr.Size = new Size(58, 18);
-            grpEdit.Controls.Add(lblAddr);
-
-            _txtAddress = new TextBox();
-            _txtAddress.Location = new Point(72, 27);
-            _txtAddress.Size = new Size(150, 24);
-            _txtAddress.ReadOnly = true;
-            _txtAddress.BackColor = SystemColors.Control;
-            grpEdit.Controls.Add(_txtAddress);
-
-            Label lblCur = new Label();
-            lblCur.Text = "Current:";
-            lblCur.Location = new Point(238, 30);
-            lblCur.Size = new Size(54, 18);
-            grpEdit.Controls.Add(lblCur);
-
-            _txtCurrent = new TextBox();
-            _txtCurrent.Location = new Point(294, 27);
-            _txtCurrent.Size = new Size(120, 24);
-            _txtCurrent.ReadOnly = true;
-            _txtCurrent.BackColor = SystemColors.Control;
-            grpEdit.Controls.Add(_txtCurrent);
-
-            Label lblNew = new Label();
-            lblNew.Text = "New value:";
-            lblNew.Location = new Point(430, 30);
-            lblNew.Size = new Size(70, 18);
-            grpEdit.Controls.Add(lblNew);
-
-            _txtNewValue = new TextBox();
-            _txtNewValue.Location = new Point(502, 27);
-            _txtNewValue.Size = new Size(120, 24);
-            _txtNewValue.KeyDown += OnNewValueKeyDown;
-            grpEdit.Controls.Add(_txtNewValue);
-
-            _btnWrite = new Button();
-            _btnWrite.Text = "Write";
-            _btnWrite.Location = new Point(634, 26);
-            _btnWrite.Size = new Size(80, 26);
-            _btnWrite.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnWrite.Click += OnWrite;
-            grpEdit.Controls.Add(_btnWrite);
-
-            _chkFreeze = new CheckBox();
-            _chkFreeze.Text = "Freeze";
-            _chkFreeze.Location = new Point(724, 29);
-            _chkFreeze.Size = new Size(80, 22);
-            _chkFreeze.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _chkFreeze.CheckedChanged += OnFreezeChanged;
-            grpEdit.Controls.Add(_chkFreeze);
+            _btnClearFrozen = new Button();
+            _btnClearFrozen.Text = "Clear all";
+            _btnClearFrozen.Location = new Point(112, 128);
+            _btnClearFrozen.Size = new Size(96, 26);
+            _btnClearFrozen.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            _btnClearFrozen.Click += delegate { _frozen.Clear(); RebuildFrozenList(); };
+            grpFrozen.Controls.Add(_btnClearFrozen);
 
             Label hint = new Label();
-            hint.Text = "Scan for a value, change it in the game, then Next Scan again until one address remains.";
-            hint.Location = new Point(12, 60);
-            hint.Size = new Size(700, 18);
+            hint.Text = "Tick Freeze to keep re-writing a value the game tries to reset.";
+            hint.Location = new Point(216, 133);
+            hint.Size = new Size(500, 18);
             hint.ForeColor = Color.DimGray;
-            grpEdit.Controls.Add(hint);
+            hint.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            grpFrozen.Controls.Add(hint);
 
             // ---------------- timers ----------------
             _refreshTimer = new System.Windows.Forms.Timer();
@@ -638,10 +606,8 @@ namespace GameMaster
             if (_engine != null) _engine.Cancel = true;
             _results = null;
             _hasFirstScan = false;
-            _selectedAddress = -1;
-            _txtAddress.Text = "";
-            _txtCurrent.Text = "";
-            _chkFreeze.Checked = false;
+            // Saved addresses deliberately survive a New Scan -- they are the payoff
+            // of the previous search and are still valid until the game restarts.
             _cboFilter.SelectedIndex = 0;
             _progress.Value = 0;
             UpdateResultsView();
@@ -685,10 +651,9 @@ namespace GameMaster
             bool needsValue = !_hasFirstScan || SelectedFilter == ScanFilter.Exact;
             _txtValue.Enabled = idle && needsValue;
 
-            bool haveSelection = _selectedAddress >= 0 && attached;
-            _btnWrite.Enabled = haveSelection;
-            _txtNewValue.Enabled = haveSelection;
-            _chkFreeze.Enabled = haveSelection;
+            _lvFrozen.Enabled = attached;
+            _btnRemoveFrozen.Enabled = _frozen.Count > 0;
+            _btnClearFrozen.Enabled = _frozen.Count > 0;
         }
 
         private static string TypeName(ScanType t)
@@ -726,7 +691,7 @@ namespace GameMaster
             ListViewItem item = new ListViewItem(FormatAddress(address));
             item.SubItems.Add(current);
             item.SubItems.Add(previous);
-            if (address == _selectedAddress) item.BackColor = Color.LightGoldenrodYellow;
+            if (FindFrozen(address) != null) item.BackColor = Color.LightGoldenrodYellow;
             e.Item = item;
         }
 
@@ -735,147 +700,107 @@ namespace GameMaster
             return address.ToString("X").PadLeft(8, '0');
         }
 
-        private void OnResultActivate(object sender, EventArgs e)
+        private void OnResultClick(object sender, MouseEventArgs e)
         {
-            if (_results == null) return;
-            if (_lvResults.SelectedIndices.Count == 0) return;
-
-            int index = _lvResults.SelectedIndices[0];
-            if (index < 0 || index >= _results.Count) return;
-
-            _selectedAddress = _results.Addresses[index];
-            _txtAddress.Text = FormatAddress(_selectedAddress);
-
-            int size = _results.ValueSize;
-            string current = _mem.TryReadValue(_selectedAddress, _cellBuf, size)
-                                 ? ScanEngine.Format(_resultType, _cellBuf, 0)
-                                 : "??";
-            _txtCurrent.Text = current;
-            if (_txtNewValue.Text.Length == 0) _txtNewValue.Text = current;
-
-            _chkFreeze.CheckedChanged -= OnFreezeChanged;
-            _chkFreeze.Checked = FindFrozen(_selectedAddress) != null;
-            _chkFreeze.CheckedChanged += OnFreezeChanged;
-
-            UpdateControlState();
-            _txtNewValue.Focus();
-            _txtNewValue.SelectAll();
+            if (e.Button != MouseButtons.Left) return;
+            ListViewHitTestInfo hit = _lvResults.HitTest(e.Location);
+            if (hit.Item == null) return;
+            EditResult(hit.Item.Index);
         }
 
-        private void OnRefreshTick(object sender, EventArgs e)
-        {
-            if (_scanning || _results == null || !_mem.IsAttached) return;
-            if (_lvResults.VirtualListSize == 0) return;
-
-            // Repaint only what is on screen; RetrieveVirtualItem re-reads those rows.
-            try
-            {
-                int top = _lvResults.TopItem != null ? _lvResults.TopItem.Index : 0;
-                int perPage = Math.Max(1, _lvResults.ClientSize.Height /
-                                          Math.Max(1, _lvResults.TopItem != null
-                                                          ? _lvResults.TopItem.Bounds.Height : 18));
-                int last = Math.Min(_lvResults.VirtualListSize - 1, top + perPage + 1);
-                if (last >= top) _lvResults.RedrawItems(top, last, true);
-            }
-            catch (ArgumentOutOfRangeException)
-            {
-                // list shrank under us between the bounds check and the redraw
-            }
-
-            if (_selectedAddress >= 0 && _results != null)
-            {
-                if (_mem.TryReadValue(_selectedAddress, _cellBuf, _results.ValueSize))
-                    _txtCurrent.Text = ScanEngine.Format(_resultType, _cellBuf, 0);
-            }
-        }
-
-        // =================================================================
-        // Write and freeze
-        // =================================================================
-
-        private void OnNewValueKeyDown(object sender, KeyEventArgs e)
+        private void OnResultKeyDown(object sender, KeyEventArgs e)
         {
             if (e.KeyCode != Keys.Enter) return;
             e.SuppressKeyPress = true;
-            OnWrite(sender, EventArgs.Empty);
+            if (_lvResults.SelectedIndices.Count > 0)
+                EditResult(_lvResults.SelectedIndices[0]);
         }
 
-        private void OnWrite(object sender, EventArgs e)
+        /// <summary>
+        /// Click on a scan result: prompt for a new value, write it, and move the
+        /// address into the saved table.
+        /// </summary>
+        private void EditResult(int index)
         {
-            if (_selectedAddress < 0) return;
+            if (_results == null || index < 0 || index >= _results.Count) return;
             if (!EnsureAttached()) return;
 
-            byte[] data;
-            if (!ScanEngine.TryParse(_resultType, _txtNewValue.Text, out data))
-            {
-                MessageBox.Show(this, "Enter a valid " + TypeName(_resultType) + " value to write.",
-                                "Game Master", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                _txtNewValue.Focus();
-                return;
-            }
+            long address = _results.Addresses[index];
+            int size = _results.ValueSize;
 
-            if (!_mem.Write(_selectedAddress, data))
+            string current = _mem.TryReadValue(address, _cellBuf, size)
+                                 ? ScanEngine.Format(_resultType, _cellBuf, 0)
+                                 : "";
+
+            FrozenEntry existing = FindFrozen(address);
+            bool freeze = existing != null && existing.Frozen;
+
+            using (ValueDialog dlg = new ValueDialog(_mem, address, _resultType, current, freeze))
             {
-                MessageBox.Show(this, "Write failed at " + FormatAddress(_selectedAddress) +
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                ApplyValue(address, _resultType, dlg.Data, dlg.Text2, dlg.Freeze);
+            }
+            _lvResults.Invalidate();
+        }
+
+        /// <summary>
+        /// Writes a value and records the address in the saved table. Shared by the
+        /// results list and by re-editing an already-saved entry.
+        /// </summary>
+        private void ApplyValue(long address, ScanType type, byte[] data, string text, bool freeze)
+        {
+            if (!_mem.Write(address, data))
+            {
+                MessageBox.Show(this, "Write failed at " + FormatAddress(address) +
                                       ". The page may be protected or no longer mapped.",
                                 "Game Master", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            // Keep a frozen entry in sync with what was just written.
-            FrozenEntry existing = FindFrozen(_selectedAddress);
-            if (existing != null)
+            FrozenEntry entry = FindFrozen(address);
+            if (entry == null)
             {
-                existing.Data = data;
-                existing.Text = _txtNewValue.Text.Trim();
-                RebuildFrozenList();
+                entry = new FrozenEntry();
+                entry.Address = address;
+                _frozen.Add(entry);
             }
+            entry.Type = type;
+            entry.Data = data;
+            entry.Text = text;
+            entry.Frozen = freeze;
 
-            if (_mem.TryReadValue(_selectedAddress, _cellBuf, _resultTypeSize()))
-                _txtCurrent.Text = ScanEngine.Format(_resultType, _cellBuf, 0);
-            _lvResults.Invalidate();
-        }
-
-        private int _resultTypeSize()
-        {
-            return _results != null ? _results.ValueSize : ScanEngine.SizeOf(_resultType);
-        }
-
-        private void OnFreezeChanged(object sender, EventArgs e)
-        {
-            if (_selectedAddress < 0) return;
-
-            if (_chkFreeze.Checked)
-            {
-                byte[] data;
-                if (!ScanEngine.TryParse(_resultType, _txtNewValue.Text, out data))
-                {
-                    MessageBox.Show(this, "Enter a valid value before freezing.", "Game Master",
-                                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    _chkFreeze.CheckedChanged -= OnFreezeChanged;
-                    _chkFreeze.Checked = false;
-                    _chkFreeze.CheckedChanged += OnFreezeChanged;
-                    return;
-                }
-
-                FrozenEntry entry = FindFrozen(_selectedAddress);
-                if (entry == null)
-                {
-                    entry = new FrozenEntry();
-                    entry.Address = _selectedAddress;
-                    _frozen.Add(entry);
-                }
-                entry.Type = _resultType;
-                entry.Data = data;
-                entry.Text = _txtNewValue.Text.Trim();
-            }
-            else
-            {
-                FrozenEntry entry = FindFrozen(_selectedAddress);
-                if (entry != null) _frozen.Remove(entry);
-            }
             RebuildFrozenList();
         }
+
+        private void OnRefreshTick(object sender, EventArgs e)
+        {
+            if (_scanning || !_mem.IsAttached) return;
+
+            if (_results != null && _lvResults.VirtualListSize > 0)
+            {
+                // Repaint only what is on screen; RetrieveVirtualItem re-reads those rows.
+                try
+                {
+                    int top = _lvResults.TopItem != null ? _lvResults.TopItem.Index : 0;
+                    int perPage = Math.Max(1, _lvResults.ClientSize.Height /
+                                              Math.Max(1, _lvResults.TopItem != null
+                                                              ? _lvResults.TopItem.Bounds.Height : 18));
+                    int last = Math.Min(_lvResults.VirtualListSize - 1, top + perPage + 1);
+                    if (last >= top) _lvResults.RedrawItems(top, last, true);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    // list shrank under us between the bounds check and the redraw
+                }
+            }
+
+            // Runs even with no scan results: saved addresses outlive a New Scan.
+            RefreshFrozenValues();
+        }
+
+        // =================================================================
+        // Saved / frozen table
+        // =================================================================
 
         private FrozenEntry FindFrozen(long address)
         {
@@ -884,53 +809,135 @@ namespace GameMaster
             return null;
         }
 
+        /// <summary>Set while the table is being repopulated, so ItemChecked ignores its own edits.</summary>
+        private bool _suppressFrozenEvents;
+
         private void RebuildFrozenList()
         {
-            _lstFrozen.BeginUpdate();
+            _suppressFrozenEvents = true;
+            _lvFrozen.BeginUpdate();
             try
             {
-                _lstFrozen.Items.Clear();
+                _lvFrozen.Items.Clear();
                 for (int i = 0; i < _frozen.Count; i++)
                 {
                     FrozenEntry f = _frozen[i];
-                    _lstFrozen.Items.Add(string.Format("{0} = {1}  ({2})",
-                                                       FormatAddress(f.Address), f.Text,
-                                                       TypeName(f.Type)));
+
+                    ListViewItem item = new ListViewItem("");
+                    item.Checked = f.Frozen;
+                    item.SubItems.Add(FormatAddress(f.Address));
+                    item.SubItems.Add(TypeName(f.Type));
+                    item.SubItems.Add(f.Text);
+                    item.SubItems.Add(ReadCurrent(f));
+                    _lvFrozen.Items.Add(item);
                 }
             }
             finally
             {
-                _lstFrozen.EndUpdate();
+                _lvFrozen.EndUpdate();
+                _suppressFrozenEvents = false;
             }
+
+            _btnRemoveFrozen.Enabled = _frozen.Count > 0;
+            _btnClearFrozen.Enabled = _frozen.Count > 0;
+        }
+
+        private string ReadCurrent(FrozenEntry f)
+        {
+            int size = ScanEngine.SizeOf(f.Type);
+            if (_mem.IsAttached && _mem.TryReadValue(f.Address, _cellBuf, size))
+                return ScanEngine.Format(f.Type, _cellBuf, 0);
+            return "??";
+        }
+
+        /// <summary>Updates just the Current column in place, so the table does not flicker.</summary>
+        private void RefreshFrozenValues()
+        {
+            if (_frozen.Count == 0 || !_mem.IsAttached) return;
+            if (_lvFrozen.Items.Count != _frozen.Count) return;
+
+            for (int i = 0; i < _frozen.Count; i++)
+            {
+                string current = ReadCurrent(_frozen[i]);
+                ListViewItem item = _lvFrozen.Items[i];
+                if (item.SubItems[4].Text != current) item.SubItems[4].Text = current;
+            }
+        }
+
+        private void OnFrozenClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+
+            ListViewHitTestInfo hit = _lvFrozen.HitTest(e.Location);
+            if (hit.Item == null) return;
+
+            // Column 0 is the freeze checkbox; let ItemChecked handle that click.
+            if (e.X < _lvFrozen.Columns[0].Width) return;
+
+            EditFrozen(hit.Item.Index);
         }
 
         private void OnFrozenKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Delete) RemoveSelectedFrozen();
+            if (e.KeyCode == Keys.Delete)
+            {
+                RemoveSelectedFrozen();
+            }
+            else if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                if (_lvFrozen.SelectedIndices.Count > 0)
+                    EditFrozen(_lvFrozen.SelectedIndices[0]);
+            }
+        }
+
+        /// <summary>Click on a saved entry: prompt for a new value and write it.</summary>
+        private void EditFrozen(int index)
+        {
+            if (index < 0 || index >= _frozen.Count) return;
+            if (!EnsureAttached()) return;
+
+            FrozenEntry entry = _frozen[index];
+
+            using (ValueDialog dlg = new ValueDialog(_mem, entry.Address, entry.Type,
+                                                     entry.Text, entry.Frozen))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                ApplyValue(entry.Address, entry.Type, dlg.Data, dlg.Text2, dlg.Freeze);
+            }
+        }
+
+        private void OnFrozenItemChecked(object sender, ItemCheckedEventArgs e)
+        {
+            if (_suppressFrozenEvents) return;
+
+            int index = e.Item.Index;
+            if (index < 0 || index >= _frozen.Count) return;
+
+            _frozen[index].Frozen = e.Item.Checked;
+
+            // Re-assert immediately so ticking the box takes effect without waiting a tick.
+            if (e.Item.Checked && _mem.IsAttached)
+                _mem.Write(_frozen[index].Address, _frozen[index].Data);
         }
 
         private void RemoveSelectedFrozen()
         {
-            int index = _lstFrozen.SelectedIndex;
+            if (_lvFrozen.SelectedIndices.Count == 0) return;
+            int index = _lvFrozen.SelectedIndices[0];
             if (index < 0 || index >= _frozen.Count) return;
 
-            long address = _frozen[index].Address;
             _frozen.RemoveAt(index);
             RebuildFrozenList();
-
-            if (address == _selectedAddress)
-            {
-                _chkFreeze.CheckedChanged -= OnFreezeChanged;
-                _chkFreeze.Checked = false;
-                _chkFreeze.CheckedChanged += OnFreezeChanged;
-            }
+            _lvResults.Invalidate();
         }
 
         private void OnFreezeTick(object sender, EventArgs e)
         {
             if (_frozen.Count == 0 || !_mem.IsAttached) return;
             for (int i = 0; i < _frozen.Count; i++)
-                _mem.Write(_frozen[i].Address, _frozen[i].Data);
+                if (_frozen[i].Frozen)
+                    _mem.Write(_frozen[i].Address, _frozen[i].Data);
         }
 
         // =================================================================

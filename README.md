@@ -33,11 +33,14 @@ processes refuse to open.
    - `Changed` / `Unchanged` — you only know whether it moved
 4. **Repeat step 3** until the list collapses to one or a few addresses. Three or four
    passes is typical.
-5. **Double-click a result** — it loads into the bottom panel. Type a new value, hit
-   `Write`. Tick `Freeze` to keep re-writing it ~10×/sec so the game can't reset it.
+5. **Click a result** — a dialog opens showing the address and its live value. Type the
+   new value and hit OK. It's written immediately and the address moves down into
+   **Saved addresses**.
+6. **Click a saved row** to change its value again. Tick its `Freeze` box to re-write that
+   value ~10×/sec so the game can't reset it; untick to leave the address alone.
 
-`New` clears results and starts over. The value type is locked once a scan exists — use
-`New` to change it.
+Saved addresses survive `New` — they stay valid until the game restarts. `New` only clears
+the scan results. The value type is locked once a scan exists; use `New` to change it.
 
 ### Scan options
 
@@ -72,8 +75,9 @@ bin\Harness.exe
 ```
 
 It runs first-scan → exact filter → increased filter → unchanged filter → write → freeze for
-both `Int32` and `Float`, and asserts the target's own output reflects the writes. Last run:
-all checks passed, with the candidate list narrowing to a single address after one filter.
+both `Int32` and `Float`, and asserts the target's own output reflects the writes — including
+that an *unfrozen* entry is left alone. Last run: all checks passed, with the candidate list
+narrowing to a single address after one filter.
 
 `bin\PerfProbe.exe` times a first scan against the largest process it can open. Measured
 **~3.2 GB/s** (424 MB scanned in 132 ms), so a 4 GB game scans in a second or two.
@@ -85,7 +89,8 @@ all checks passed, with the candidate list narrowing to a single address after o
 | `src\Native.cs` | Win32 P/Invoke: `ReadProcessMemory`, `WriteProcessMemory`, `VirtualQueryEx`, SeDebugPrivilege |
 | `src\ProcessMemory.cs` | Attach/detach, region enumeration, reads/writes, batched re-reads |
 | `src\ScanEngine.cs` | Value parsing, first scan, next-scan filters |
-| `src\MainForm.cs` | All UI |
+| `src\MainForm.cs` | Main window: process bar, scan bar, results, saved-address table |
+| `src\ValueDialog.cs` | The modal value editor opened by clicking a row |
 | `tools\DummyTarget.cs` | Practice target |
 | `tests\` | Harness and perf probe |
 
