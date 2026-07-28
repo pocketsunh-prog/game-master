@@ -24,7 +24,10 @@ script calls `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` directly.
 Run `bin\GameMaster.exe`. It requests administrator rights — without them most game
 processes refuse to open.
 
-1. **Attach** — pick the game in the process list, hit `Attach`.
+1. **Attach** — pick the game in the process list, hit `Attach`. The list shows windowed
+   applications first (largest first), so a running game is usually at or near the top.
+   Service and system processes are hidden; tick `Show service and system processes` to
+   include them.
 2. **First Scan** — type the value you can see in-game (gold, HP, ammo), pick the type,
    hit `First Scan`. Expect thousands of hits; that's normal.
 3. **Play, then filter** — let the value change in-game, then hit `Next Scan`:
@@ -82,11 +85,20 @@ narrowing to a single address after one filter.
 `bin\PerfProbe.exe` times a first scan against the largest process it can open. Measured
 **~3.2 GB/s** (424 MB scanned in 132 ms), so a 4 GB game scans in a second or two.
 
+`bin\ProcessListProbe.exe` reports the service/app split behind the dropdown and asserts
+the filter behaves — that services are hidden, windowed apps survive, and the default view
+is meaningfully shorter than the full list. On this machine: 265 processes, 126 shown.
+
+> Identifying services by session 0 alone is **not** sufficient — per-user service hosts
+> (`svchost -k UnistackSvcGroup` and similar) run in the interactive session. The list asks
+> the Service Control Manager for the real set of service pids and falls back to the
+> session check only if that query fails. The probe covers this case specifically.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `src\Native.cs` | Win32 P/Invoke: `ReadProcessMemory`, `WriteProcessMemory`, `VirtualQueryEx`, SeDebugPrivilege |
+| `src\Native.cs` | Win32 P/Invoke: `ReadProcessMemory`, `WriteProcessMemory`, `VirtualQueryEx`, SeDebugPrivilege, service enumeration |
 | `src\ProcessMemory.cs` | Attach/detach, region enumeration, reads/writes, batched re-reads |
 | `src\ScanEngine.cs` | Value parsing, first scan, next-scan filters |
 | `src\MainForm.cs` | Main window: process bar, scan bar, results, saved-address table |

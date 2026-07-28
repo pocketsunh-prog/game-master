@@ -56,6 +56,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo Building ProcessListProbe.exe ...
+"%CSC%" /nologo /target:exe /platform:x64 /unsafe /out:"%BIN%\ProcessListProbe.exe" ^
+    /reference:System.dll "%ROOT%tests\ProcessListProbe.cs" %ENGINE%
+if errorlevel 1 (
+    echo BUILD FAILED: ProcessListProbe
+    exit /b 1
+)
+
 :done
 echo.
 echo Build OK  -^>  %BIN%

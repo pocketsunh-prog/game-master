@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace GameMaster
@@ -99,6 +100,123 @@ namespace GameMaster
 
         [DllImport("kernel32.dll")]
         public static extern void GetNativeSystemInfo(out SYSTEM_INFO info);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool ProcessIdToSessionId(int processId, out uint sessionId);
+
+        /// <summary>
+        /// Session 0 is reserved for services and system processes; interactive logons get
+        /// session 1 and up. Falls back to "service" when the session cannot be queried,
+        /// which is itself a strong hint the process is not an ordinary app.
+        /// </summary>
+        public static bool IsServiceSession(int processId)
+        {
+            uint session;
+            if (!ProcessIdToSessionId(processId, out session)) return true;
+            return session == 0;
+        }
+
+        // -- Service Control Manager --------------------------------------
+        // Session 0 alone is not enough: per-user service hosts (svchost -k
+        // UnistackSvcGroup and friends) run in the interactive session, so the SCM
+        // has to be asked which pids are really services.
+
+        private const uint SC_MANAGER_ENUMERATE_SERVICE = 0x0004;
+        private const uint SERVICE_WIN32                = 0x00000030;
+        private const uint SERVICE_STATE_ALL            = 0x00000003;
+        private const int  ERROR_MORE_DATA              = 234;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct ENUM_SERVICE_STATUS_PROCESS
+        {
+            public IntPtr ServiceName;          // LPWSTR
+            public IntPtr DisplayName;          // LPWSTR
+            public uint   ServiceType;
+            public uint   CurrentState;
+            public uint   ControlsAccepted;
+            public uint   Win32ExitCode;
+            public uint   ServiceSpecificExitCode;
+            public uint   CheckPoint;
+            public uint   WaitHint;
+            public uint   ProcessId;
+            public uint   ServiceFlags;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr OpenSCManager(string machine, string database, uint access);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseServiceHandle(IntPtr handle);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode,
+                   EntryPoint = "EnumServicesStatusExW")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool EnumServicesStatusEx(IntPtr scManager, int infoLevel,
+                                                        uint serviceType, uint serviceState,
+                                                        IntPtr services, uint bufSize,
+                                                        out uint bytesNeeded,
+                                                        out uint servicesReturned,
+                                                        ref uint resumeHandle,
+                                                        string groupName);
+
+        /// <summary>
+        /// Process ids currently hosting a Win32 service. Returns an empty set if the SCM
+        /// cannot be queried -- callers then fall back to the session-0 heuristic alone.
+        /// </summary>
+        public static HashSet<int> GetServiceProcessIds()
+        {
+            HashSet<int> pids = new HashSet<int>();
+
+            IntPtr scm = OpenSCManager(null, null, SC_MANAGER_ENUMERATE_SERVICE);
+            if (scm == IntPtr.Zero) return pids;
+
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                uint needed, returned, resume = 0;
+
+                // First call fails with ERROR_MORE_DATA and reports the size to allocate.
+                if (EnumServicesStatusEx(scm, 0, SERVICE_WIN32, SERVICE_STATE_ALL,
+                                         IntPtr.Zero, 0, out needed, out returned,
+                                         ref resume, null))
+                    return pids;   // nothing to enumerate
+
+                if (Marshal.GetLastWin32Error() != ERROR_MORE_DATA || needed == 0)
+                    return pids;
+
+                buffer = Marshal.AllocHGlobal((int)needed);
+                resume = 0;
+
+                if (!EnumServicesStatusEx(scm, 0, SERVICE_WIN32, SERVICE_STATE_ALL,
+                                          buffer, needed, out needed, out returned,
+                                          ref resume, null))
+                    return pids;
+
+                int stride = Marshal.SizeOf(typeof(ENUM_SERVICE_STATUS_PROCESS));
+                for (uint i = 0; i < returned; i++)
+                {
+                    IntPtr at = new IntPtr(buffer.ToInt64() + i * stride);
+                    ENUM_SERVICE_STATUS_PROCESS status =
+                        (ENUM_SERVICE_STATUS_PROCESS)Marshal.PtrToStructure(
+                            at, typeof(ENUM_SERVICE_STATUS_PROCESS));
+
+                    if (status.ProcessId != 0) pids.Add((int)status.ProcessId);
+                }
+            }
+            catch
+            {
+                // Any failure just means a less precise list; not worth failing the UI over.
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+                CloseServiceHandle(scm);
+            }
+
+            return pids;
+        }
 
         // -- SeDebugPrivilege ----------------------------------------------
         public const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;

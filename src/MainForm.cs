@@ -9,6 +9,29 @@ using System.Windows.Forms;
 namespace GameMaster
 {
     /// <summary>
+    /// One row in the process dropdown. Holding the pid as a field beats parsing it back
+    /// out of the display text, which breaks as soon as the label gets richer.
+    /// </summary>
+    internal sealed class ProcessEntry
+    {
+        public int    Pid;
+        public string Name;
+        public string WindowTitle;
+        public long   WorkingSet;
+        public bool   IsService;
+        public bool   HasWindow;
+
+        public override string ToString()
+        {
+            string label = Name + "  (pid " + Pid + ")";
+            if (!string.IsNullOrEmpty(WindowTitle)) label += "  -  " + WindowTitle;
+            if (WorkingSet > 0) label += string.Format("  [{0:N0} MB]", WorkingSet / 1048576);
+            if (IsService) label += "  {service}";
+            return label;
+        }
+    }
+
+    /// <summary>
     /// An address saved out of the scan results. It is re-written every freeze tick
     /// only while <see cref="Frozen"/> is set; unfrozen entries are just bookmarks.
     /// </summary>
@@ -41,6 +64,7 @@ namespace GameMaster
         // -- process bar --
         private ComboBox _cboProcess;
         private Button   _btnRefresh, _btnAttach;
+        private CheckBox _chkShowServices;
         private Label    _lblStatus;
 
         // -- scan bar --
@@ -85,7 +109,7 @@ namespace GameMaster
             GroupBox grpProc = new GroupBox();
             grpProc.Text = "Target process";
             grpProc.Location = new Point(10, 8);
-            grpProc.Size = new Size(860, 78);
+            grpProc.Size = new Size(860, 104);
             grpProc.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(grpProc);
 
@@ -112,9 +136,17 @@ namespace GameMaster
             _btnAttach.Click += OnAttach;
             grpProc.Controls.Add(_btnAttach);
 
+            _chkShowServices = new CheckBox();
+            _chkShowServices.Text = "Show service and system processes";
+            _chkShowServices.Location = new Point(14, 54);
+            _chkShowServices.Size = new Size(250, 22);
+            _chkShowServices.Checked = false;
+            _chkShowServices.CheckedChanged += delegate { RefreshProcessList(); };
+            grpProc.Controls.Add(_chkShowServices);
+
             _lblStatus = new Label();
             _lblStatus.Text = "Not attached.";
-            _lblStatus.Location = new Point(14, 54);
+            _lblStatus.Location = new Point(14, 80);
             _lblStatus.Size = new Size(740, 18);
             _lblStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblStatus.ForeColor = Color.DimGray;
@@ -123,7 +155,7 @@ namespace GameMaster
             // ---------------- scan bar ----------------
             GroupBox grpScan = new GroupBox();
             grpScan.Text = "Scan";
-            grpScan.Location = new Point(10, 92);
+            grpScan.Location = new Point(10, 118);
             grpScan.Size = new Size(860, 116);
             grpScan.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(grpScan);
@@ -233,14 +265,14 @@ namespace GameMaster
             // ---------------- results ----------------
             Label lblResults = new Label();
             lblResults.Text = "Scan results  -  click a row to set its value";
-            lblResults.Location = new Point(12, 214);
+            lblResults.Location = new Point(12, 240);
             lblResults.Size = new Size(400, 18);
             lblResults.ForeColor = Color.DimGray;
             Controls.Add(lblResults);
 
             _lvResults = new ListView();
-            _lvResults.Location = new Point(10, 234);
-            _lvResults.Size = new Size(860, 216);
+            _lvResults.Location = new Point(10, 260);
+            _lvResults.Size = new Size(860, 190);
             _lvResults.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
                                 AnchorStyles.Left | AnchorStyles.Right;
             _lvResults.View = View.Details;
@@ -332,28 +364,92 @@ namespace GameMaster
         // Process attach
         // =================================================================
 
+        /// <summary>
+        /// Games are windowed, user-session processes. Service and system processes are
+        /// hidden by default so the list is short enough to be useful -- a typical machine
+        /// runs a couple of hundred of them and none are plausible scan targets.
+        /// </summary>
         private void RefreshProcessList()
         {
+            int keepPid = -1;
+            ProcessEntry selected = _cboProcess.SelectedItem as ProcessEntry;
+            if (selected != null) keepPid = selected.Pid;
+
+            bool showServices = _chkShowServices.Checked;
+            int self = Process.GetCurrentProcess().Id;
+
+            // Ask the SCM once per refresh rather than per process.
+            System.Collections.Generic.HashSet<int> servicePids = Native.GetServiceProcessIds();
+
+            List<ProcessEntry> entries = new List<ProcessEntry>();
+            Process[] all = Process.GetProcesses();
+
+            for (int i = 0; i < all.Length; i++)
+            {
+                Process p = all[i];
+                try
+                {
+                    if (p.Id == self || p.Id == 0 || p.Id == 4) continue;   // us, Idle, System
+
+                    ProcessEntry entry = new ProcessEntry();
+                    entry.Pid = p.Id;
+                    entry.Name = p.ProcessName;
+                    entry.IsService = servicePids.Contains(p.Id) || Native.IsServiceSession(p.Id);
+
+                    if (!showServices && entry.IsService) continue;
+
+                    // MainWindowHandle throws for some protected processes; a process we
+                    // cannot even query is not one we can scan, so treat it as window-less.
+                    try
+                    {
+                        if (p.MainWindowHandle != IntPtr.Zero)
+                        {
+                            entry.WindowTitle = p.MainWindowTitle;
+                            // A title-bar caption, not just any window handle: explorer owns
+                            // the desktop and is large, so a handle alone would float it
+                            // above the actual game.
+                            entry.HasWindow = !string.IsNullOrEmpty(entry.WindowTitle);
+                        }
+                    }
+                    catch
+                    {
+                        entry.HasWindow = false;
+                    }
+
+                    try { entry.WorkingSet = p.WorkingSet64; }
+                    catch { entry.WorkingSet = 0; }
+
+                    entries.Add(entry);
+                }
+                catch
+                {
+                    // process died between enumeration and access -- skip it
+                }
+            }
+
+            // Windowed apps first (the game is almost always one), then biggest first:
+            // memory size is a decent proxy for "the thing actually running a game".
+            entries.Sort(delegate (ProcessEntry a, ProcessEntry b)
+            {
+                if (a.HasWindow != b.HasWindow) return a.HasWindow ? -1 : 1;
+                if (a.WorkingSet != b.WorkingSet) return b.WorkingSet.CompareTo(a.WorkingSet);
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+
             _cboProcess.BeginUpdate();
             try
             {
                 _cboProcess.Items.Clear();
-                Process[] all = Process.GetProcesses();
-                List<string> names = new List<string>();
-                for (int i = 0; i < all.Length; i++)
+                for (int i = 0; i < entries.Count; i++) _cboProcess.Items.Add(entries[i]);
+
+                // Keep the previous selection across a refresh where possible.
+                int restore = 0;
+                if (keepPid >= 0)
                 {
-                    try
-                    {
-                        names.Add(string.Format("{0}  (pid {1})", all[i].ProcessName, all[i].Id));
-                    }
-                    catch
-                    {
-                        // process died between enumeration and access -- skip it
-                    }
+                    for (int i = 0; i < entries.Count; i++)
+                        if (entries[i].Pid == keepPid) { restore = i; break; }
                 }
-                names.Sort(StringComparer.OrdinalIgnoreCase);
-                _cboProcess.Items.AddRange(names.ToArray());
-                if (_cboProcess.Items.Count > 0) _cboProcess.SelectedIndex = 0;
+                if (_cboProcess.Items.Count > 0) _cboProcess.SelectedIndex = restore;
             }
             finally
             {
@@ -361,24 +457,12 @@ namespace GameMaster
             }
         }
 
-        private static int ParsePidFromEntry(string entry)
-        {
-            if (string.IsNullOrEmpty(entry)) return -1;
-            int open = entry.LastIndexOf("(pid ", StringComparison.Ordinal);
-            int close = entry.LastIndexOf(')');
-            if (open < 0 || close <= open) return -1;
-            string digits = entry.Substring(open + 5, close - open - 5).Trim();
-            int pid;
-            return int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out pid)
-                       ? pid : -1;
-        }
-
         private void OnAttach(object sender, EventArgs e)
         {
             if (_scanning) return;
 
-            int pid = ParsePidFromEntry(_cboProcess.SelectedItem as string);
-            if (pid < 0)
+            ProcessEntry entry = _cboProcess.SelectedItem as ProcessEntry;
+            if (entry == null)
             {
                 MessageBox.Show(this, "Select a process first.", "Game Master",
                                 MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -387,11 +471,12 @@ namespace GameMaster
 
             try
             {
-                _mem.Attach(pid);
+                _mem.Attach(entry.Pid);
                 ResetScan();
-                _lblStatus.Text = string.Format("Attached to {0} (pid {1}), {2} process.",
+                _lblStatus.Text = string.Format("Attached to {0} (pid {1}), {2}{3}.",
                                                 _mem.ProcessName, _mem.Pid,
-                                                _mem.Is32Bit ? "32-bit" : "64-bit");
+                                                _mem.Is32Bit ? "32-bit" : "64-bit",
+                                                entry.IsService ? " service process" : " process");
                 _lblStatus.ForeColor = Color.DarkGreen;
             }
             catch (Exception ex)
@@ -399,7 +484,13 @@ namespace GameMaster
                 _mem.Detach();
                 _lblStatus.Text = "Not attached.";
                 _lblStatus.ForeColor = Color.Firebrick;
-                MessageBox.Show(this, ex.Message, "Attach failed",
+
+                string message = ex.Message;
+                if (entry.IsService)
+                    message += "\r\n\r\nThis is a session 0 service process. Even elevated, " +
+                               "protected services (anti-malware, LSA, and similar) refuse to open.";
+
+                MessageBox.Show(this, message, "Attach failed",
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             UpdateControlState();
@@ -638,6 +729,7 @@ namespace GameMaster
             _btnAttach.Enabled = idle;
             _btnRefresh.Enabled = idle;
             _cboProcess.Enabled = idle;
+            _chkShowServices.Enabled = idle;
             _cboType.Enabled = idle && !_hasFirstScan;   // type is fixed once results exist
             _chkAligned.Enabled = idle && !_hasFirstScan;
             _chkMapped.Enabled = idle && !_hasFirstScan;
