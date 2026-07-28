@@ -1,0 +1,10 @@
+# Build output
+bin/
+*.exe
+*.pdb
+
+# Leftover scratch directory
+tmp/
+
+# Local tool settings
+.claude/settings.local.json

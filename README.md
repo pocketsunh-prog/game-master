@@ -1,0 +1,108 @@
+# Game Master
+
+A Cheat-Engine-style memory scanner for Windows. Attach to a running game, search for a
+value, keep filtering as the value changes in-game until one address survives, then click it
+and overwrite the value — optionally freezing it so the game can't change it back.
+
+Single WinForms app, no dependencies, no SDK required. Builds with the C# compiler that
+ships in the box with Windows.
+
+## Build
+
+```
+build.bat
+```
+
+Produces `bin\GameMaster.exe` and `bin\DummyTarget.exe`. There is no project file — the batch
+script calls `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` directly.
+
+> The in-box compiler only supports **C# 5**: no string interpolation, no `?.`, no `nameof`,
+> no `async`/`await`. Keep to that when editing `src\`.
+
+## Use
+
+Run `bin\GameMaster.exe`. It requests administrator rights — without them most game
+processes refuse to open.
+
+1. **Attach** — pick the game in the process list, hit `Attach`.
+2. **First Scan** — type the value you can see in-game (gold, HP, ammo), pick the type,
+   hit `First Scan`. Expect thousands of hits; that's normal.
+3. **Play, then filter** — let the value change in-game, then hit `Next Scan`:
+   - `Exact value` — you can read the new number on screen
+   - `Increased` / `Decreased` — the number moved but you can't read it
+   - `Changed` / `Unchanged` — you only know whether it moved
+4. **Repeat step 3** until the list collapses to one or a few addresses. Three or four
+   passes is typical.
+5. **Double-click a result** — it loads into the bottom panel. Type a new value, hit
+   `Write`. Tick `Freeze` to keep re-writing it ~10×/sec so the game can't reset it.
+
+`New` clears results and starts over. The value type is locked once a scan exists — use
+`New` to change it.
+
+### Scan options
+
+| Option | Effect |
+| --- | --- |
+| `Fast scan (4-byte aligned)` | On by default. Real values are nearly always 4-byte aligned; unticking scans every byte offset — much slower, far more hits. Only untick if an aligned scan finds nothing. |
+| `Include mapped memory` | Off by default. Adds file-backed regions. Rarely needed, and it slows the scan. |
+
+Only committed, writable, non-guard regions are scanned — game values always live there,
+and skipping the rest is what keeps a first scan fast.
+
+## Types
+
+`4 Bytes (Int32)`, `Float`, `8 Bytes (Int64)`.
+
+Float comparisons use a **0.001 tolerance** rather than exact equality — a float that looks
+like `100.5` on screen is rarely bit-identical to the `100.5` you type, and `==` would
+silently discard the correct address.
+
+## Verifying it works
+
+`bin\DummyTarget.exe` is a practice target holding an `int` (starts at 1000) and a `float`
+(starts at 100.5). Keys: `+`/`-` adjust the int, `]`/`[` adjust the float, `p` prints, `q`
+quits. Run it, then practice the loop above against it.
+
+There is also an automated end-to-end check that drives the real engine against the dummy
+target with no GUI:
+
+```
+build.bat test
+bin\Harness.exe
+```
+
+It runs first-scan → exact filter → increased filter → unchanged filter → write → freeze for
+both `Int32` and `Float`, and asserts the target's own output reflects the writes. Last run:
+all checks passed, with the candidate list narrowing to a single address after one filter.
+
+`bin\PerfProbe.exe` times a first scan against the largest process it can open. Measured
+**~3.2 GB/s** (424 MB scanned in 132 ms), so a 4 GB game scans in a second or two.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `src\Native.cs` | Win32 P/Invoke: `ReadProcessMemory`, `WriteProcessMemory`, `VirtualQueryEx`, SeDebugPrivilege |
+| `src\ProcessMemory.cs` | Attach/detach, region enumeration, reads/writes, batched re-reads |
+| `src\ScanEngine.cs` | Value parsing, first scan, next-scan filters |
+| `src\MainForm.cs` | All UI |
+| `tools\DummyTarget.cs` | Practice target |
+| `tests\` | Harness and perf probe |
+
+Two implementation details are load-bearing and easy to break:
+
+- The results list is a **virtual-mode** `ListView`. A first scan can return hundreds of
+  thousands of rows; populating them any other way freezes the UI. Display is capped at
+  100,000 rows, but `Found:` always reports the true total.
+- Next Scan re-reads survivors in **coalesced 64 KB blocks**, not one call per address.
+  With millions of candidates that's the difference between 200 ms and half a minute.
+
+## Limits
+
+- **Needs admin.** Protected and higher-integrity processes can't be opened at all.
+- **Anti-cheat will block it.** Games with kernel anti-cheat refuse `OpenProcess`. This tool
+  is for offline/single-player processes and its own dummy target.
+- **No pointer scanning.** Addresses found here are usually not stable across restarts —
+  after relaunching the game you have to scan again.
+- Scans stop at 5,000,000 hits; the counter shows `[capped]` when that happens. Scanning for
+  a value like `0` will hit this — search for something more distinctive.
