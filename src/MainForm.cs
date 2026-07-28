@@ -76,7 +76,22 @@ namespace GameMaster
         private Label    _lblFound;
 
         // -- results --
-        private ListView _lvResults;
+        private TabControl _tabs;
+        private ListView   _lvResults;
+
+        // -- nearby (memory neighbourhood) tab --
+        private TabPage  _tabNearby;
+        private ListView _lvNearby;
+        private TextBox  _txtNearbyAddress;
+        private ComboBox _cboNearbyType, _cboNearbySpan;
+        private Button   _btnNearbyGo;
+        private Label    _lblNearbyStatus;
+
+        /// <summary>Base address of the neighbourhood, or -1 when nothing is loaded.</summary>
+        private long _nearbyBase = -1;
+        private long _nearbyStart;          // address of the first listed row
+        private int  _nearbyCount;          // rows currently listed
+        private ScanType _nearbyType = ScanType.Int32;
 
         // -- saved / frozen table --
         private ListView _lvFrozen;
@@ -262,17 +277,21 @@ namespace GameMaster
             _lblFound.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             grpScan.Controls.Add(_lblFound);
 
-            // ---------------- results ----------------
-            Label lblResults = new Label();
-            lblResults.Text = "Scan results  -  click a row to set its value";
-            lblResults.Location = new Point(12, 240);
-            lblResults.Size = new Size(400, 18);
-            lblResults.ForeColor = Color.DimGray;
-            Controls.Add(lblResults);
+            // ---------------- results / nearby tabs ----------------
+            _tabs = new TabControl();
+            _tabs.Location = new Point(10, 238);
+            _tabs.Size = new Size(860, 212);
+            _tabs.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
+                           AnchorStyles.Left | AnchorStyles.Right;
+            Controls.Add(_tabs);
+
+            TabPage tabResults = new TabPage("Scan results");
+            tabResults.UseVisualStyleBackColor = true;
+            _tabs.TabPages.Add(tabResults);
 
             _lvResults = new ListView();
-            _lvResults.Location = new Point(10, 260);
-            _lvResults.Size = new Size(860, 190);
+            _lvResults.Location = new Point(6, 6);
+            _lvResults.Size = new Size(840, 172);
             _lvResults.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
                                 AnchorStyles.Left | AnchorStyles.Right;
             _lvResults.View = View.Details;
@@ -291,7 +310,17 @@ namespace GameMaster
             _lvResults.Columns.Add("Address", 160, HorizontalAlignment.Left);
             _lvResults.Columns.Add("Value", 140, HorizontalAlignment.Left);
             _lvResults.Columns.Add("Previous", 140, HorizontalAlignment.Left);
-            Controls.Add(_lvResults);
+            tabResults.Controls.Add(_lvResults);
+
+            Label lblHint = new Label();
+            lblHint.Text = "Click a row to set its value.  Right-click to browse the memory around it.";
+            lblHint.Location = new Point(6, 182);
+            lblHint.Size = new Size(560, 18);
+            lblHint.ForeColor = Color.DimGray;
+            lblHint.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            tabResults.Controls.Add(lblHint);
+
+            BuildNearbyTab();
 
             // ---------------- saved / frozen table ----------------
             GroupBox grpFrozen = new GroupBox();
@@ -358,6 +387,111 @@ namespace GameMaster
             _freezeTimer.Start();
 
             AcceptButton = null;
+        }
+
+        /// <summary>
+        /// The "Nearby values" tab: a window of memory either side of one address.
+        /// Related values are usually neighbours in a struct -- ammo next to max-ammo,
+        /// HP next to max-HP -- so this is how you find the rest of a record once a
+        /// scan has pinned down one field of it.
+        /// </summary>
+        private void BuildNearbyTab()
+        {
+            _tabNearby = new TabPage("Nearby values");
+            _tabNearby.UseVisualStyleBackColor = true;
+            _tabs.TabPages.Add(_tabNearby);
+
+            Label lblAddr = new Label();
+            lblAddr.Text = "Address:";
+            lblAddr.Location = new Point(8, 12);
+            lblAddr.Size = new Size(58, 18);
+            _tabNearby.Controls.Add(lblAddr);
+
+            _txtNearbyAddress = new TextBox();
+            _txtNearbyAddress.Location = new Point(66, 9);
+            _txtNearbyAddress.Size = new Size(130, 24);
+            _txtNearbyAddress.Font = new Font(FontFamily.GenericMonospace, 9f);
+            _txtNearbyAddress.KeyDown += OnNearbyAddressKeyDown;
+            _tabNearby.Controls.Add(_txtNearbyAddress);
+
+            Label lblType = new Label();
+            lblType.Text = "Type:";
+            lblType.Location = new Point(208, 12);
+            lblType.Size = new Size(38, 18);
+            _tabNearby.Controls.Add(lblType);
+
+            _cboNearbyType = new ComboBox();
+            _cboNearbyType.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cboNearbyType.Location = new Point(246, 9);
+            _cboNearbyType.Size = new Size(110, 24);
+            _cboNearbyType.Items.AddRange(new object[] { "4 Bytes (Int32)", "Float", "8 Bytes (Int64)" });
+            _cboNearbyType.SelectedIndex = 0;
+            _cboNearbyType.SelectedIndexChanged += OnNearbyTypeChanged;
+            _tabNearby.Controls.Add(_cboNearbyType);
+
+            Label lblSpan = new Label();
+            lblSpan.Text = "Range:";
+            lblSpan.Location = new Point(368, 12);
+            lblSpan.Size = new Size(46, 18);
+            _tabNearby.Controls.Add(lblSpan);
+
+            _cboNearbySpan = new ComboBox();
+            _cboNearbySpan.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cboNearbySpan.Location = new Point(414, 9);
+            _cboNearbySpan.Size = new Size(120, 24);
+            _cboNearbySpan.Items.AddRange(new object[] {
+                "+/- 16 slots", "+/- 64 slots", "+/- 256 slots" });
+            _cboNearbySpan.SelectedIndex = 1;
+            _cboNearbySpan.SelectedIndexChanged += delegate { if (_nearbyBase >= 0) LoadNearby(); };
+            _tabNearby.Controls.Add(_cboNearbySpan);
+
+            _btnNearbyGo = new Button();
+            _btnNearbyGo.Text = "Go";
+            _btnNearbyGo.Location = new Point(544, 8);
+            _btnNearbyGo.Size = new Size(64, 26);
+            _btnNearbyGo.Click += delegate { GoToTypedAddress(); };
+            _tabNearby.Controls.Add(_btnNearbyGo);
+
+            _lblNearbyStatus = new Label();
+            _lblNearbyStatus.Text = "No address loaded.";
+            _lblNearbyStatus.Location = new Point(616, 13);
+            _lblNearbyStatus.Size = new Size(230, 18);
+            _lblNearbyStatus.ForeColor = Color.DimGray;
+            _lblNearbyStatus.AutoEllipsis = true;
+            _lblNearbyStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _tabNearby.Controls.Add(_lblNearbyStatus);
+
+            _lvNearby = new ListView();
+            _lvNearby.Location = new Point(6, 40);
+            _lvNearby.Size = new Size(840, 138);
+            _lvNearby.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
+                               AnchorStyles.Left | AnchorStyles.Right;
+            _lvNearby.View = View.Details;
+            _lvNearby.FullRowSelect = true;
+            _lvNearby.GridLines = true;
+            _lvNearby.HideSelection = false;
+            _lvNearby.MultiSelect = false;
+            // Same reasoning as the results list: +/- 256 slots is 513 rows, and
+            // virtual mode keeps the per-tick re-read cheap.
+            _lvNearby.VirtualMode = true;
+            _lvNearby.VirtualListSize = 0;
+            _lvNearby.RetrieveVirtualItem += OnRetrieveNearbyItem;
+            _lvNearby.MouseClick += OnNearbyClick;
+            _lvNearby.KeyDown += OnNearbyKeyDown;
+            _lvNearby.Columns.Add("Offset", 90, HorizontalAlignment.Right);
+            _lvNearby.Columns.Add("Address", 150, HorizontalAlignment.Left);
+            _lvNearby.Columns.Add("Value", 140, HorizontalAlignment.Left);
+            _lvNearby.Columns.Add("Hex", 150, HorizontalAlignment.Left);
+            _tabNearby.Controls.Add(_lvNearby);
+
+            Label hint = new Label();
+            hint.Text = "Click a row to write that value.  " +
+                        "Right-click a scan result or saved address to browse around it.";
+            hint.Location = new Point(6, 182);
+            hint.Size = new Size(600, 18);
+            hint.ForeColor = Color.DimGray;
+            hint.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            _tabNearby.Controls.Add(hint);
         }
 
         // =================================================================
@@ -794,9 +928,17 @@ namespace GameMaster
 
         private void OnResultClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left) return;
             ListViewHitTestInfo hit = _lvResults.HitTest(e.Location);
             if (hit.Item == null) return;
+
+            if (e.Button == MouseButtons.Right)
+            {
+                if (_results == null || hit.Item.Index >= _results.Count) return;
+                ShowNearby(_results.Addresses[hit.Item.Index], _resultType);
+                return;
+            }
+
+            if (e.Button != MouseButtons.Left) return;
             EditResult(hit.Item.Index);
         }
 
@@ -868,7 +1010,8 @@ namespace GameMaster
         {
             if (_scanning || !_mem.IsAttached) return;
 
-            if (_results != null && _lvResults.VirtualListSize > 0)
+            if (_results != null && _lvResults.VirtualListSize > 0 &&
+                _tabs.SelectedIndex == 0)
             {
                 // Repaint only what is on screen; RetrieveVirtualItem re-reads those rows.
                 try
@@ -886,8 +1029,248 @@ namespace GameMaster
                 }
             }
 
+            RefreshNearbyValues();
+
             // Runs even with no scan results: saved addresses outlive a New Scan.
             RefreshFrozenValues();
+        }
+
+        // =================================================================
+        // Nearby values tab
+        // =================================================================
+
+        private ScanType NearbyType
+        {
+            get
+            {
+                switch (_cboNearbyType.SelectedIndex)
+                {
+                    case 1:  return ScanType.Float;
+                    case 2:  return ScanType.Int64;
+                    default: return ScanType.Int32;
+                }
+            }
+        }
+
+        private int NearbyRadius
+        {
+            get
+            {
+                switch (_cboNearbySpan.SelectedIndex)
+                {
+                    case 0:  return 16;
+                    case 2:  return 256;
+                    default: return 64;
+                }
+            }
+        }
+
+        /// <summary>Points the tab at an address and switches to it.</summary>
+        private void ShowNearby(long address, ScanType type)
+        {
+            _nearbyBase = address;
+            _txtNearbyAddress.Text = FormatAddress(address);
+
+            _cboNearbyType.SelectedIndexChanged -= OnNearbyTypeChanged;
+            _cboNearbyType.SelectedIndex = type == ScanType.Float ? 1
+                                         : type == ScanType.Int64 ? 2 : 0;
+            _cboNearbyType.SelectedIndexChanged += OnNearbyTypeChanged;
+
+            // Switch first: EnsureVisible cannot scroll a list on a tab page that has
+            // never been shown, because it has no laid-out viewport yet.
+            _tabs.SelectedTab = _tabNearby;
+            LoadNearby();
+        }
+
+        private void OnNearbyTypeChanged(object sender, EventArgs e)
+        {
+            if (_nearbyBase >= 0) LoadNearby();
+        }
+
+        private void OnNearbyAddressKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            GoToTypedAddress();
+        }
+
+        private void GoToTypedAddress()
+        {
+            string text = _txtNearbyAddress.Text.Trim();
+            if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) text = text.Substring(2);
+
+            long address;
+            if (text.Length == 0 ||
+                !long.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out address))
+            {
+                MessageBox.Show(this, "Enter an address in hex, for example 20E0B000.",
+                                "Game Master", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _txtNearbyAddress.Focus();
+                _txtNearbyAddress.SelectAll();
+                return;
+            }
+
+            _nearbyBase = address;
+            LoadNearby();
+        }
+
+        /// <summary>
+        /// Recomputes the visible window around the base address. Rows are aligned to the
+        /// base rather than to an absolute boundary, so the base address always lands on
+        /// offset 0 whatever its alignment.
+        /// </summary>
+        private void LoadNearby()
+        {
+            if (_nearbyBase < 0) return;
+
+            _nearbyType = NearbyType;
+            int size = ScanEngine.SizeOf(_nearbyType);
+            int radius = NearbyRadius;
+
+            long start = _nearbyBase - (long)radius * size;
+            if (start < 0) start = _nearbyBase % size;   // keep alignment relative to the base
+
+            _nearbyStart = start;
+            _nearbyCount = radius * 2 + 1;
+
+            _lvNearby.VirtualListSize = _nearbyCount;
+            _lvNearby.Invalidate();
+
+            if (!_mem.IsAttached)
+            {
+                _lblNearbyStatus.Text = "Not attached.";
+                return;
+            }
+            _lblNearbyStatus.Text = string.Format("{0} slots around {1}",
+                                                  _nearbyCount, FormatAddress(_nearbyBase));
+
+            ScrollNearbyToBase(radius);
+        }
+
+        /// <summary>
+        /// Scrolls so the browsed address sits a few rows down rather than at the very top,
+        /// which is what makes the slots *before* it visible -- the ones holding the earlier
+        /// fields of the same record. Scrolling to the far end first forces the list to
+        /// scroll back up, leaving the target row near the top of the viewport.
+        /// </summary>
+        private void ScrollNearbyToBase(int center)
+        {
+            if (center < 0 || center >= _lvNearby.VirtualListSize) return;
+
+            // EnsureVisible is a no-op until the control has a laid-out viewport, which is
+            // not the case when the tab is populated before it has ever been shown. Post
+            // the scroll so it runs once the message loop has sized the list.
+            MethodInvoker scroll = delegate
+            {
+                if (_lvNearby.IsDisposed || center >= _lvNearby.VirtualListSize) return;
+                try
+                {
+                    _lvNearby.EnsureVisible(_lvNearby.VirtualListSize - 1);
+                    _lvNearby.EnsureVisible(Math.Max(0, center - 4));
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    // list resized under us; harmless
+                }
+            };
+
+            if (_lvNearby.IsHandleCreated) BeginInvoke(scroll);
+            else scroll();
+        }
+
+        private readonly byte[] _nearbyBuf = new byte[8];
+
+        private void OnRetrieveNearbyItem(object sender, RetrieveVirtualItemEventArgs e)
+        {
+            int size = ScanEngine.SizeOf(_nearbyType);
+            long address = _nearbyStart + (long)e.ItemIndex * size;
+            long offset = address - _nearbyBase;
+
+            string value = "??";
+            string hex = "";
+            if (_mem.IsAttached && _mem.TryReadValue(address, _nearbyBuf, size))
+            {
+                value = ScanEngine.Format(_nearbyType, _nearbyBuf, 0);
+                hex = BitConverter.ToString(_nearbyBuf, 0, size).Replace('-', ' ');
+            }
+
+            ListViewItem item = new ListViewItem(
+                (offset >= 0 ? "+" : "-") + Math.Abs(offset).ToString());
+            item.SubItems.Add(FormatAddress(address));
+            item.SubItems.Add(value);
+            item.SubItems.Add(hex);
+
+            if (offset == 0)
+            {
+                item.BackColor = Color.LightSteelBlue;   // the address you came from
+                item.Font = new Font(_lvNearby.Font, FontStyle.Bold);
+            }
+            else if (FindFrozen(address) != null)
+            {
+                item.BackColor = Color.LightGoldenrodYellow;
+            }
+            e.Item = item;
+        }
+
+        private void OnNearbyClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            ListViewHitTestInfo hit = _lvNearby.HitTest(e.Location);
+            if (hit.Item == null) return;
+            EditNearby(hit.Item.Index);
+        }
+
+        private void OnNearbyKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            if (_lvNearby.SelectedIndices.Count > 0)
+                EditNearby(_lvNearby.SelectedIndices[0]);
+        }
+
+        private void EditNearby(int index)
+        {
+            if (index < 0 || index >= _nearbyCount) return;
+            if (!EnsureAttached()) return;
+
+            int size = ScanEngine.SizeOf(_nearbyType);
+            long address = _nearbyStart + (long)index * size;
+
+            string current = _mem.TryReadValue(address, _nearbyBuf, size)
+                                 ? ScanEngine.Format(_nearbyType, _nearbyBuf, 0)
+                                 : "";
+
+            FrozenEntry existing = FindFrozen(address);
+            bool freeze = existing != null && existing.Frozen;
+
+            using (ValueDialog dlg = new ValueDialog(_mem, address, _nearbyType, current, freeze))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                ApplyValue(address, _nearbyType, dlg.Data, dlg.Text2, dlg.Freeze);
+            }
+            _lvNearby.Invalidate();
+        }
+
+        /// <summary>Re-reads only the rows on screen, like the results list.</summary>
+        private void RefreshNearbyValues()
+        {
+            if (_nearbyBase < 0 || !_mem.IsAttached) return;
+            if (_lvNearby.VirtualListSize == 0) return;
+            if (_tabs.SelectedTab != _tabNearby) return;   // not visible; skip the reads
+
+            try
+            {
+                int top = _lvNearby.TopItem != null ? _lvNearby.TopItem.Index : 0;
+                int rowHeight = _lvNearby.TopItem != null && _lvNearby.TopItem.Bounds.Height > 0
+                                    ? _lvNearby.TopItem.Bounds.Height : 18;
+                int perPage = Math.Max(1, _lvNearby.ClientSize.Height / rowHeight);
+                int last = Math.Min(_lvNearby.VirtualListSize - 1, top + perPage + 1);
+                if (last >= top) _lvNearby.RedrawItems(top, last, true);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // list shrank under us between the bounds check and the redraw
+            }
         }
 
         // =================================================================
@@ -958,15 +1341,24 @@ namespace GameMaster
 
         private void OnFrozenClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left) return;
-
             ListViewHitTestInfo hit = _lvFrozen.HitTest(e.Location);
             if (hit.Item == null) return;
+
+            int index = hit.Item.Index;
+            if (index < 0 || index >= _frozen.Count) return;
+
+            if (e.Button == MouseButtons.Right)
+            {
+                ShowNearby(_frozen[index].Address, _frozen[index].Type);
+                return;
+            }
+
+            if (e.Button != MouseButtons.Left) return;
 
             // Column 0 is the freeze checkbox; let ItemChecked handle that click.
             if (e.X < _lvFrozen.Columns[0].Width) return;
 
-            EditFrozen(hit.Item.Index);
+            EditFrozen(index);
         }
 
         private void OnFrozenKeyDown(object sender, KeyEventArgs e)

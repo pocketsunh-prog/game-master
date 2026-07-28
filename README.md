@@ -39,7 +39,13 @@ processes refuse to open.
 5. **Click a result** — a dialog opens showing the address and its live value. Type the
    new value and hit OK. It's written immediately and the address moves down into
    **Saved addresses**.
-6. **Click a saved row** to change its value again. Tick its `Freeze` box to re-write that
+6. **Right-click a result or saved address** — opens the **Nearby values** tab, a window
+   of memory either side of that address. Related values are usually neighbours in a
+   struct -- ammo next to max-ammo, HP next to max-HP -- so this is how you find the
+   *rest* of a record once a scan has pinned down one field of it. Each row shows its
+   offset, address, value and raw hex; the browsed address is highlighted. Click any row
+   to write it. You can also type any hex address directly to browse around it.
+7. **Click a saved row** to change its value again. Tick its `Freeze` box to re-write that
    value ~10×/sec so the game can't reset it; untick to leave the address alone.
 
 Saved addresses survive `New` — they stay valid until the game restarts. `New` only clears
@@ -89,6 +95,13 @@ narrowing to a single address after one filter.
 the filter behaves — that services are hidden, windowed apps survive, and the default view
 is meaningfully shorter than the full list. On this machine: 265 processes, 126 shown.
 
+`bin\NearbyProbe.exe` and `bin\NearbyUiProbe.exe` verify the Nearby values tab. The first
+drives the engine the way the tab does and confirms that scanning for one field of a record
+exposes its neighbours -- health, max-health, ammo, max-ammo all found by browsing around a
+`gold` hit, then editing `ammo` (a field the scan never saw) takes effect in the target. The
+second drives the real `MainForm` via reflection and reads back what the `ListView` actually
+renders, including that the browsed address is highlighted and the view scrolls to it.
+
 > Identifying services by session 0 alone is **not** sufficient — per-user service hosts
 > (`svchost -k UnistackSvcGroup` and similar) run in the interactive session. The list asks
 > the Service Control Manager for the real set of service pids and falls back to the
@@ -101,10 +114,10 @@ is meaningfully shorter than the full list. On this machine: 265 processes, 126 
 | `src\Native.cs` | Win32 P/Invoke: `ReadProcessMemory`, `WriteProcessMemory`, `VirtualQueryEx`, SeDebugPrivilege, service enumeration |
 | `src\ProcessMemory.cs` | Attach/detach, region enumeration, reads/writes, batched re-reads |
 | `src\ScanEngine.cs` | Value parsing, first scan, next-scan filters |
-| `src\MainForm.cs` | Main window: process bar, scan bar, results, saved-address table |
+| `src\MainForm.cs` | Main window: process bar, scan bar, results, saved-address table, and the **Nearby values** memory-neighbourhood browser |
 | `src\ValueDialog.cs` | The modal value editor opened by clicking a row |
-| `tools\DummyTarget.cs` | Practice target |
-| `tests\` | Harness and perf probe |
+| `tools\DummyTarget.cs` | Practice target (now also holds a pinned `PlayerStats` record for the nearby probe) |
+| `tests\` | Harness, perf probe, process-list probe, nearby probe, nearby UI probe |
 
 Two implementation details are load-bearing and easy to break:
 

@@ -56,6 +56,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo Building NearbyProbe.exe ...
+"%CSC%" /nologo /target:exe /platform:x64 /unsafe /out:"%BIN%\NearbyProbe.exe" ^
+    /reference:System.dll "%ROOT%tests\NearbyProbe.cs" %ENGINE%
+if errorlevel 1 (
+    echo BUILD FAILED: NearbyProbe
+    exit /b 1
+)
+
 echo Building ProcessListProbe.exe ...
 "%CSC%" /nologo /target:exe /platform:x64 /unsafe /out:"%BIN%\ProcessListProbe.exe" ^
     /reference:System.dll "%ROOT%tests\ProcessListProbe.cs" %ENGINE%
