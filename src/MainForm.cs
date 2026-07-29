@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -1495,7 +1496,26 @@ namespace GameMaster
             }
             List<SavedEntry> entries = ToSavedEntries();
             if (entries == null) return;
+
+            // Keep the silent auto-save so the default file stays current, then
+            // let the user pick a folder and file name for an explicit export.
             SaveData.Save(_mem.ProcessName, entries);
+
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Filter = "XML address files (*.xml)|*.xml|All files (*.*)|*.*";
+                dlg.FilterIndex = 1;
+                dlg.DefaultExt = "xml";
+                dlg.AddExtension = true;
+                dlg.FileName = SaveData.DefaultFileName(_mem.ProcessName);
+                dlg.InitialDirectory = SaveData.SaveDirectory;
+                dlg.Title = "Save addresses";
+                dlg.OverwritePrompt = true;
+
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                SaveData.SaveToFile(dlg.FileName, entries);
+            }
+
             MessageBox.Show(this, "Saved " + entries.Count + " address(es) for " +
                                   _mem.ProcessName + ".",
                             "Save addresses", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1510,14 +1530,42 @@ namespace GameMaster
                 return;
             }
 
-            List<SavedEntry> entries = SaveData.Load(_mem.ProcessName);
-            if (entries.Count == 0)
+            string initial = SaveData.SaveDirectory;
+            string suggested = Path.Combine(initial, SaveData.DefaultFileName(_mem.ProcessName));
+
+            using (OpenFileDialog dlg = new OpenFileDialog())
             {
-                MessageBox.Show(this, "No saved addresses found for " + _mem.ProcessName + ".",
-                                "Load addresses", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                dlg.Filter = "XML address files (*.xml)|*.xml|All files (*.*)|*.*";
+                dlg.FilterIndex = 1;
+                dlg.DefaultExt = "xml";
+                dlg.InitialDirectory = initial;
+                dlg.FileName = suggested;
+                dlg.Title = "Load addresses";
+                dlg.CheckFileExists = true;
+
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                List<SavedEntry> entries = SaveData.LoadFromFile(dlg.FileName);
+                if (entries.Count == 0)
+                {
+                    MessageBox.Show(this, "No saved addresses found in:\r\n" + dlg.FileName,
+                                    "Load addresses", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                MergeLoadedEntries(entries, dlg.FileName);
                 return;
             }
+        }
 
+        /// <summary>
+        /// Merges a loaded entry set into the frozen table by address: keeps any
+        /// live entry, adds anything saved but not present. Shared by the dialog
+        /// load path and the original auto-load path. <paramref name="sourcePath"/>
+        /// is only used for the status message; pass null to mention the process
+        /// name instead.
+        /// </summary>
+        private void MergeLoadedEntries(List<SavedEntry> entries, string sourcePath)
+        {
             // Merge by address: keep any live entry, fill in anything saved but
             // not currently present. A saved entry whose address is already in
             // the table is left alone -- the live value is newer.
@@ -1542,8 +1590,10 @@ namespace GameMaster
             RebuildFrozenList();
             _lvResults.Invalidate();
 
+            string where = sourcePath != null ? ("from:\r\n" + sourcePath)
+                                              : ("for " + _mem.ProcessName + ".");
             string msg = "Loaded " + added + " of " + entries.Count +
-                         " address(es) for " + _mem.ProcessName + ".";
+                         " address(es) " + where;
             if (added != entries.Count)
                 msg += "\r\n" + (entries.Count - added) + " were already present.";
             MessageBox.Show(this, msg, "Load addresses",

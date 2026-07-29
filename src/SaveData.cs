@@ -64,6 +64,16 @@ namespace GameMaster
         }
 
         /// <summary>
+        /// Default file name suggested in the save dialog for a process, e.g.
+        /// "MyGame.xml". Mirrors the auto-save naming so the suggested file
+        /// matches what the silent save would have written.
+        /// </summary>
+        public static string DefaultFileName(string processName)
+        {
+            return SafeName(processName) + ".xml";
+        }
+
+        /// <summary>
         /// Process names rarely contain anything exotic, but ProcessName can in
         /// principle include characters that are illegal in a filename, so strip
         /// anything that is not a letter, digit, dash, dot or underscore.
@@ -111,27 +121,57 @@ namespace GameMaster
 
         public static void Save(string processName, List<SavedEntry> entries)
         {
+            SaveToFile(FilePath(processName), entries);
+        }
+
+        public static List<SavedEntry> Load(string processName)
+        {
+            return LoadFromFile(FilePath(processName));
+        }
+
+        // -----------------------------------------------------------------
+        // Explicit-path I/O (used by the Save/Load file dialogs)
+        // -----------------------------------------------------------------
+
+        /// <summary>
+        /// Writes the given entries to an exact file path chosen by the user.
+        /// The folder is created if it does not exist. Non-fatal: the in-memory
+        /// table keeps working, the export just does not persist.
+        /// </summary>
+        public static void SaveToFile(string path, List<SavedEntry> entries)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+
             SaveFile file = new SaveFile();
             file.Version = CurrentVersion;
             if (entries != null) file.Entries = entries;
 
             try
             {
+                string folder = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(folder) && !Directory.Exists(folder))
+                    Directory.CreateDirectory(folder);
+
                 XmlSerializer ser = new XmlSerializer(typeof(SaveFile));
-                using (StreamWriter w = new StreamWriter(FilePath(processName)))
+                using (StreamWriter w = new StreamWriter(path))
                     ser.Serialize(w, file);
             }
             catch
             {
-                // Non-fatal: a read-only install location, for example. The
-                // in-memory table keeps working; we just don't persist.
+                // Non-fatal: a read-only target, for example. The in-memory table
+                // keeps working; we just don't persist.
             }
         }
 
-        public static List<SavedEntry> Load(string processName)
+        /// <summary>
+        /// Reads entries from an exact file path chosen by the user. Returns an
+        /// empty list when the file is missing or unreadable, matching <see
+        /// cref="Load(string)"/>.
+        /// </summary>
+        public static List<SavedEntry> LoadFromFile(string path)
         {
-            string path = FilePath(processName);
-            if (!File.Exists(path)) return new List<SavedEntry>();
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return new List<SavedEntry>();
 
             try
             {
