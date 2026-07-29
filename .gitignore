@@ -8,3 +8,4 @@ tmp/
 
 # Local tool settings
 .claude/settings.local.json
+/.vs
