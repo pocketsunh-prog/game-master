@@ -18,6 +18,7 @@ echo Building GameMaster.exe ...
     /reference:System.dll ^
     /reference:System.Drawing.dll ^
     /reference:System.Windows.Forms.dll ^
+    /reference:System.Xml.dll ^
     "%ROOT%src\*.cs"
 if errorlevel 1 (
     echo BUILD FAILED: GameMaster
@@ -69,6 +70,15 @@ echo Building ProcessListProbe.exe ...
     /reference:System.dll "%ROOT%tests\ProcessListProbe.cs" %ENGINE%
 if errorlevel 1 (
     echo BUILD FAILED: ProcessListProbe
+    exit /b 1
+)
+
+echo Building SaveDataProbe.exe ...
+"%CSC%" /nologo /target:exe /platform:x64 /unsafe /out:"%BIN%\SaveDataProbe.exe" ^
+    /reference:System.dll /reference:System.Xml.dll ^
+    "%ROOT%tests\SaveDataProbe.cs" "%ROOT%src\SaveData.cs" %ENGINE%
+if errorlevel 1 (
+    echo BUILD FAILED: SaveDataProbe
     exit /b 1
 )
 

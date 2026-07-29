@@ -51,6 +51,21 @@ processes refuse to open.
 Saved addresses survive `New` — they stay valid until the game restarts. `New` only clears
 the scan results. The value type is locked once a scan exists; use `New` to change it.
 
+### Saving and loading addresses
+
+The saved-address table is written to disk automatically every time it changes (adding,
+editing, removing, clearing, toggling Freeze) and when the app closes. On attaching to a
+process, any addresses saved for that process in a previous session are restored silently
+and reported in the status bar. Each process gets its own file under a `saves` folder next
+to the executable (`saves\<process>.xml`), so bookmarks for one game never collide with
+another.
+
+The `Save` and `Load` buttons in the saved-addresses panel give explicit control. `Load`
+merges: it adds saved addresses that are not already in the table and leaves existing ones
+untouched (the live value is newer). Loaded entries are never auto-frozen -- you arm Freeze
+yourself. All file I/O is non-fatal: a read-only install location means the table works for
+the session but simply does not persist.
+
 ### Scan options
 
 | Option | Effect |
@@ -95,6 +110,11 @@ narrowing to a single address after one filter.
 the filter behaves — that services are hidden, windowed apps survive, and the default view
 is meaningfully shorter than the full list. On this machine: 265 processes, 126 shown.
 
+`bin\SaveDataProbe.exe` verifies the save/load round-trip: byte[]/hex encoding is
+reversible, a saved table reads back with every field intact, saves are isolated per
+process, loading merges without duplicating addresses already present, and corrupt or
+missing files are handled gracefully. Last run: all checks passed.
+
 `bin\NearbyProbe.exe` and `bin\NearbyUiProbe.exe` verify the Nearby values tab. The first
 drives the engine the way the tab does and confirms that scanning for one field of a record
 exposes its neighbours -- health, max-health, ammo, max-ammo all found by browsing around a
@@ -116,6 +136,7 @@ renders, including that the browsed address is highlighted and the view scrolls 
 | `src\ScanEngine.cs` | Value parsing, first scan, next-scan filters |
 | `src\MainForm.cs` | Main window: process bar, scan bar, results, saved-address table, and the **Nearby values** memory-neighbourhood browser |
 | `src\ValueDialog.cs` | The modal value editor opened by clicking a row |
+| `src\SaveData.cs` | Save/load the saved-address table to per-process XML files; `SavedEntry`/`SaveFile` DTOs, byte[]/hex helpers, `SaveData.Save/Load` |
 | `tools\DummyTarget.cs` | Practice target (now also holds a pinned `PlayerStats` record for the nearby probe) |
 | `tests\` | Harness, perf probe, process-list probe, nearby probe, nearby UI probe |
 

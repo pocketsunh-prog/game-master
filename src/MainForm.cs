@@ -95,7 +95,7 @@ namespace GameMaster
 
         // -- saved / frozen table --
         private ListView _lvFrozen;
-        private Button   _btnRemoveFrozen, _btnClearFrozen;
+        private Button   _btnSaveFrozen, _btnLoadFrozen, _btnRemoveFrozen, _btnClearFrozen;
 
         // Fully qualified: System.Threading is also in scope and defines a Timer.
         private System.Windows.Forms.Timer _refreshTimer;   // repaints visible values
@@ -351,26 +351,42 @@ namespace GameMaster
             _lvFrozen.ItemChecked += OnFrozenItemChecked;
             grpFrozen.Controls.Add(_lvFrozen);
 
+            _btnSaveFrozen = new Button();
+            _btnSaveFrozen.Text = "Save";
+            _btnSaveFrozen.Location = new Point(10, 128);
+            _btnSaveFrozen.Size = new Size(70, 26);
+            _btnSaveFrozen.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            _btnSaveFrozen.Click += OnSaveAddresses;
+            grpFrozen.Controls.Add(_btnSaveFrozen);
+
+            _btnLoadFrozen = new Button();
+            _btnLoadFrozen.Text = "Load";
+            _btnLoadFrozen.Location = new Point(86, 128);
+            _btnLoadFrozen.Size = new Size(70, 26);
+            _btnLoadFrozen.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            _btnLoadFrozen.Click += OnLoadAddresses;
+            grpFrozen.Controls.Add(_btnLoadFrozen);
+
             _btnRemoveFrozen = new Button();
             _btnRemoveFrozen.Text = "Remove";
-            _btnRemoveFrozen.Location = new Point(10, 128);
-            _btnRemoveFrozen.Size = new Size(96, 26);
+            _btnRemoveFrozen.Location = new Point(162, 128);
+            _btnRemoveFrozen.Size = new Size(80, 26);
             _btnRemoveFrozen.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _btnRemoveFrozen.Click += delegate { RemoveSelectedFrozen(); };
             grpFrozen.Controls.Add(_btnRemoveFrozen);
 
             _btnClearFrozen = new Button();
             _btnClearFrozen.Text = "Clear all";
-            _btnClearFrozen.Location = new Point(112, 128);
-            _btnClearFrozen.Size = new Size(96, 26);
+            _btnClearFrozen.Location = new Point(248, 128);
+            _btnClearFrozen.Size = new Size(80, 26);
             _btnClearFrozen.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            _btnClearFrozen.Click += delegate { _frozen.Clear(); RebuildFrozenList(); };
+            _btnClearFrozen.Click += delegate { _frozen.Clear(); RebuildFrozenList(); AutoSaveAddresses(); };
             grpFrozen.Controls.Add(_btnClearFrozen);
 
             Label hint = new Label();
-            hint.Text = "Tick Freeze to keep re-writing a value the game tries to reset.";
-            hint.Location = new Point(216, 133);
-            hint.Size = new Size(500, 18);
+            hint.Text = "Tick Freeze to keep re-writing a value.  Save/Load writes these addresses to disk.";
+            hint.Location = new Point(336, 133);
+            hint.Size = new Size(510, 18);
             hint.ForeColor = Color.DimGray;
             hint.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             grpFrozen.Controls.Add(hint);
@@ -607,10 +623,20 @@ namespace GameMaster
             {
                 _mem.Attach(entry.Pid);
                 ResetScan();
-                _lblStatus.Text = string.Format("Attached to {0} (pid {1}), {2}{3}.",
+
+                // Restore any addresses saved for this process in a previous
+                // session. Silent if there is nothing to restore.
+                int before = _frozen.Count;
+                AutoLoadAddresses();
+                int restored = _frozen.Count - before;
+
+                string status = string.Format("Attached to {0} (pid {1}), {2}{3}.",
                                                 _mem.ProcessName, _mem.Pid,
                                                 _mem.Is32Bit ? "32-bit" : "64-bit",
                                                 entry.IsService ? " service process" : " process");
+                if (restored > 0)
+                    status += string.Format("  Restored {0} saved address(es).", restored);
+                _lblStatus.Text = status;
                 _lblStatus.ForeColor = Color.DarkGreen;
             }
             catch (Exception ex)
@@ -878,6 +904,8 @@ namespace GameMaster
             _txtValue.Enabled = idle && needsValue;
 
             _lvFrozen.Enabled = attached;
+            _btnSaveFrozen.Enabled = attached;
+            _btnLoadFrozen.Enabled = attached;
             _btnRemoveFrozen.Enabled = _frozen.Count > 0;
             _btnClearFrozen.Enabled = _frozen.Count > 0;
         }
@@ -1004,6 +1032,7 @@ namespace GameMaster
             entry.Frozen = freeze;
 
             RebuildFrozenList();
+            AutoSaveAddresses();
         }
 
         private void OnRefreshTick(object sender, EventArgs e)
@@ -1403,6 +1432,8 @@ namespace GameMaster
             // Re-assert immediately so ticking the box takes effect without waiting a tick.
             if (e.Item.Checked && _mem.IsAttached)
                 _mem.Write(_frozen[index].Address, _frozen[index].Data);
+
+            AutoSaveAddresses();
         }
 
         private void RemoveSelectedFrozen()
@@ -1412,6 +1443,141 @@ namespace GameMaster
             if (index < 0 || index >= _frozen.Count) return;
 
             _frozen.RemoveAt(index);
+            RebuildFrozenList();
+            _lvResults.Invalidate();
+            AutoSaveAddresses();
+        }
+
+        // =================================================================
+        // Save / load addresses to disk
+        // =================================================================
+
+        /// <summary>
+        /// Converts the in-memory frozen table into serializable entries tagged
+        /// with the attached process name. Returns null when not attached.
+        /// </summary>
+        private List<SavedEntry> ToSavedEntries()
+        {
+            if (!_mem.IsAttached) return null;
+            List<SavedEntry> entries = new List<SavedEntry>();
+            for (int i = 0; i < _frozen.Count; i++)
+            {
+                FrozenEntry f = _frozen[i];
+                SavedEntry e = new SavedEntry();
+                e.Address = f.Address;
+                e.Type = (int)f.Type;
+                e.Text = f.Text;
+                e.DataHex = SaveData.BytesToHex(f.Data);
+                e.Frozen = f.Frozen;
+                entries.Add(e);
+            }
+            return entries;
+        }
+
+        /// <summary>
+        /// Writes the current frozen table to the per-process save file. Called
+        /// after every mutation so the on-disk state always matches the table.
+        /// </summary>
+        private void AutoSaveAddresses()
+        {
+            if (!_mem.IsAttached) return;
+            List<SavedEntry> entries = ToSavedEntries();
+            if (entries != null) SaveData.Save(_mem.ProcessName, entries);
+        }
+
+        private void OnSaveAddresses(object sender, EventArgs e)
+        {
+            if (!_mem.IsAttached)
+            {
+                MessageBox.Show(this, "Attach to a process first.", "Save addresses",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            List<SavedEntry> entries = ToSavedEntries();
+            if (entries == null) return;
+            SaveData.Save(_mem.ProcessName, entries);
+            MessageBox.Show(this, "Saved " + entries.Count + " address(es) for " +
+                                  _mem.ProcessName + ".",
+                            "Save addresses", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void OnLoadAddresses(object sender, EventArgs e)
+        {
+            if (!_mem.IsAttached)
+            {
+                MessageBox.Show(this, "Attach to a process first.", "Load addresses",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            List<SavedEntry> entries = SaveData.Load(_mem.ProcessName);
+            if (entries.Count == 0)
+            {
+                MessageBox.Show(this, "No saved addresses found for " + _mem.ProcessName + ".",
+                                "Load addresses", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            // Merge by address: keep any live entry, fill in anything saved but
+            // not currently present. A saved entry whose address is already in
+            // the table is left alone -- the live value is newer.
+            int added = 0;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                SavedEntry se = entries[i];
+                if (se.Type < 0 || se.Type > 2) continue;   // unknown ScanType; skip
+                if (FindFrozen(se.Address) != null) continue;
+
+                FrozenEntry fe = new FrozenEntry();
+                fe.Address = se.Address;
+                fe.Type = (ScanType)se.Type;
+                fe.Text = se.Text != null ? se.Text : "";
+                byte[] data = SaveData.HexToBytes(se.DataHex);
+                fe.Data = data != null && data.Length > 0 ? data : new byte[ScanEngine.SizeOf(fe.Type)];
+                fe.Frozen = false;   // never auto-freeze on load; let the user arm it
+                _frozen.Add(fe);
+                added++;
+            }
+
+            RebuildFrozenList();
+            _lvResults.Invalidate();
+
+            string msg = "Loaded " + added + " of " + entries.Count +
+                         " address(es) for " + _mem.ProcessName + ".";
+            if (added != entries.Count)
+                msg += "\r\n" + (entries.Count - added) + " were already present.";
+            MessageBox.Show(this, msg, "Load addresses",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        /// <summary>
+        /// Restores any saved addresses for a freshly-attached process. Called
+        /// from OnAttach after a successful attach. Silent when there is nothing
+        /// to restore -- attaching is not the moment for a dialog box.
+        /// </summary>
+        private void AutoLoadAddresses()
+        {
+            if (!_mem.IsAttached) return;
+
+            List<SavedEntry> entries = SaveData.Load(_mem.ProcessName);
+            if (entries.Count == 0) return;
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                SavedEntry se = entries[i];
+                if (se.Type < 0 || se.Type > 2) continue;
+                if (FindFrozen(se.Address) != null) continue;
+
+                FrozenEntry fe = new FrozenEntry();
+                fe.Address = se.Address;
+                fe.Type = (ScanType)se.Type;
+                fe.Text = se.Text != null ? se.Text : "";
+                byte[] data = SaveData.HexToBytes(se.DataHex);
+                fe.Data = data != null && data.Length > 0 ? data : new byte[ScanEngine.SizeOf(fe.Type)];
+                fe.Frozen = false;
+                _frozen.Add(fe);
+            }
+
             RebuildFrozenList();
             _lvResults.Invalidate();
         }
@@ -1431,6 +1597,9 @@ namespace GameMaster
             _refreshTimer.Stop();
             _freezeTimer.Stop();
             if (_engine != null) _engine.Cancel = true;
+
+            // Last chance to persist anything changed since the last auto-save.
+            AutoSaveAddresses();
 
             Thread worker = _worker;
             if (worker != null && worker.IsAlive) worker.Join(2000);
