@@ -488,6 +488,7 @@ namespace GameMaster
             _lvNearby.GridLines = true;
             _lvNearby.HideSelection = false;
             _lvNearby.MultiSelect = false;
+            _lvNearby.Scrollable = true;
             // Same reasoning as the results list: +/- 256 slots is 513 rows, and
             // virtual mode keeps the per-tick re-read cheap.
             _lvNearby.VirtualMode = true;
