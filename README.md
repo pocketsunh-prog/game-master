@@ -45,6 +45,9 @@ processes refuse to open.
    *rest* of a record once a scan has pinned down one field of it. Each row shows its
    offset, address, value and raw hex; the browsed address is highlighted. Click any row
    to write it. You can also type any hex address directly to browse around it.
+   **Right-click a row in "Nearby values"** to open the **Nearby hex viewer**, a classic
+   raw byte dump (address / hex / ASCII) centred on that address -- useful for inspecting
+   the uninterpreted layout of a struct.
 7. **Click a saved row** to change its value again. Tick its `Freeze` box to re-write that
    value ~10×/sec so the game can't reset it; untick to leave the address alone.
 
@@ -134,7 +137,7 @@ renders, including that the browsed address is highlighted and the view scrolls 
 | `src\Native.cs` | Win32 P/Invoke: `ReadProcessMemory`, `WriteProcessMemory`, `VirtualQueryEx`, SeDebugPrivilege, service enumeration |
 | `src\ProcessMemory.cs` | Attach/detach, region enumeration, reads/writes, batched re-reads |
 | `src\ScanEngine.cs` | Value parsing, first scan, next-scan filters |
-| `src\MainForm.cs` | Main window: process bar, scan bar, results, saved-address table, and the **Nearby values** memory-neighbourhood browser |
+| `src\MainForm.cs` | Main window: process bar, scan bar, results, saved-address table, the **Nearby values** memory-neighbourhood browser, and the **Nearby hex viewer** |
 | `src\ValueDialog.cs` | The modal value editor opened by clicking a row |
 | `src\SaveData.cs` | Save/load the saved-address table to per-process XML files; `SavedEntry`/`SaveFile` DTOs, byte[]/hex helpers, `SaveData.Save/Load` |
 | `tools\DummyTarget.cs` | Practice target (now also holds a pinned `PlayerStats` record for the nearby probe) |

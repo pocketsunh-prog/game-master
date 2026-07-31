@@ -94,6 +94,20 @@ namespace GameMaster
         private int  _nearbyCount;          // rows currently listed
         private ScanType _nearbyType = ScanType.Int32;
 
+        // -- nearby hex viewer tab --
+        private TabPage  _tabHex;
+        private ListView _lvHex;
+        private TextBox  _txtHexAddress;
+        private ComboBox _cboHexRange;
+        private Button   _btnHexGo;
+        private Label    _lblHexStatus;
+
+        /// <summary>Base address of the hex dump, or -1 when nothing is loaded.</summary>
+        private long _hexBase = -1;
+        private long _hexStart;             // address of the first row
+        private int  _hexRows;              // row count currently listed
+        private byte[] _hexBuf;             // cached raw bytes for the whole window
+
         // -- saved / frozen table --
         private ListView _lvFrozen;
         private Button   _btnSaveFrozen, _btnLoadFrozen, _btnRemoveFrozen, _btnClearFrozen;
@@ -322,6 +336,7 @@ namespace GameMaster
             tabResults.Controls.Add(lblHint);
 
             BuildNearbyTab();
+            BuildHexTab();
 
             // ---------------- saved / frozen table ----------------
             GroupBox grpFrozen = new GroupBox();
@@ -510,6 +525,87 @@ namespace GameMaster
             hint.ForeColor = Color.DimGray;
             hint.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _tabNearby.Controls.Add(hint);
+        }
+
+        private void BuildHexTab()
+        {
+            _tabHex = new TabPage("Nearby hex viewer");
+            _tabHex.UseVisualStyleBackColor = true;
+            _tabs.TabPages.Add(_tabHex);
+
+            Label lblAddr = new Label();
+            lblAddr.Text = "Address:";
+            lblAddr.Location = new Point(8, 12);
+            lblAddr.Size = new Size(58, 18);
+            _tabHex.Controls.Add(lblAddr);
+
+            _txtHexAddress = new TextBox();
+            _txtHexAddress.Location = new Point(66, 9);
+            _txtHexAddress.Size = new Size(130, 24);
+            _txtHexAddress.Font = new Font(FontFamily.GenericMonospace, 9f);
+            _txtHexAddress.KeyDown += OnHexAddressKeyDown;
+            _tabHex.Controls.Add(_txtHexAddress);
+
+            Label lblRange = new Label();
+            lblRange.Text = "Rows:";
+            lblRange.Location = new Point(208, 12);
+            lblRange.Size = new Size(38, 18);
+            _tabHex.Controls.Add(lblRange);
+
+            _cboHexRange = new ComboBox();
+            _cboHexRange.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cboHexRange.Location = new Point(246, 9);
+            _cboHexRange.Size = new Size(110, 24);
+            _cboHexRange.Items.AddRange(new object[] { "16 rows", "32 rows", "64 rows" });
+            _cboHexRange.SelectedIndex = 1;
+            _cboHexRange.SelectedIndexChanged += delegate { if (_hexBase >= 0) LoadHex(); };
+            _tabHex.Controls.Add(_cboHexRange);
+
+            _btnHexGo = new Button();
+            _btnHexGo.Text = "Go";
+            _btnHexGo.Location = new Point(366, 8);
+            _btnHexGo.Size = new Size(64, 26);
+            _btnHexGo.Click += delegate { GoToTypedHexAddress(); };
+            _tabHex.Controls.Add(_btnHexGo);
+
+            _lblHexStatus = new Label();
+            _lblHexStatus.Text = "No address loaded.";
+            _lblHexStatus.Location = new Point(438, 13);
+            _lblHexStatus.Size = new Size(230, 18);
+            _lblHexStatus.ForeColor = Color.DimGray;
+            _lblHexStatus.AutoEllipsis = true;
+            _lblHexStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _tabHex.Controls.Add(_lblHexStatus);
+
+            _lvHex = new ListView();
+            _lvHex.Location = new Point(6, 40);
+            _lvHex.Size = new Size(840, 138);
+            _lvHex.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
+                            AnchorStyles.Left | AnchorStyles.Right;
+            _lvHex.View = View.Details;
+            _lvHex.FullRowSelect = true;
+            _lvHex.GridLines = true;
+            _lvHex.HideSelection = false;
+            _lvHex.MultiSelect = false;
+            _lvHex.Scrollable = true;
+            _lvHex.Font = new Font(FontFamily.GenericMonospace, 9f);
+            // Virtual mode keeps the per-tick re-read cheap at 64 rows.
+            _lvHex.VirtualMode = true;
+            _lvHex.VirtualListSize = 0;
+            _lvHex.RetrieveVirtualItem += OnRetrieveHexItem;
+            _lvHex.Columns.Add("Address", 90, HorizontalAlignment.Left);
+            _lvHex.Columns.Add("Hex", 380, HorizontalAlignment.Left);
+            _lvHex.Columns.Add("ASCII", 160, HorizontalAlignment.Left);
+            _tabHex.Controls.Add(_lvHex);
+
+            Label hint = new Label();
+            hint.Text = "Raw byte dump around the address.  " +
+                        "Right-click a row in \"Nearby values\" to open here.";
+            hint.Location = new Point(6, 182);
+            hint.Size = new Size(600, 18);
+            hint.ForeColor = Color.DimGray;
+            hint.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            _tabHex.Controls.Add(hint);
         }
 
         // =================================================================
@@ -1061,6 +1157,7 @@ namespace GameMaster
             }
 
             RefreshNearbyValues();
+            RefreshHexValues();
 
             // Runs even with no scan results: saved addresses outlive a New Scan.
             RefreshFrozenValues();
@@ -1245,9 +1342,18 @@ namespace GameMaster
 
         private void OnNearbyClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left) return;
             ListViewHitTestInfo hit = _lvNearby.HitTest(e.Location);
             if (hit.Item == null) return;
+
+            if (e.Button == MouseButtons.Right)
+            {
+                int size = ScanEngine.SizeOf(_nearbyType);
+                long address = _nearbyStart + (long)hit.Item.Index * size;
+                ShowHex(address);
+                return;
+            }
+
+            if (e.Button != MouseButtons.Left) return;
             EditNearby(hit.Item.Index);
         }
 
@@ -1297,6 +1403,210 @@ namespace GameMaster
                 int perPage = Math.Max(1, _lvNearby.ClientSize.Height / rowHeight);
                 int last = Math.Min(_lvNearby.VirtualListSize - 1, top + perPage + 1);
                 if (last >= top) _lvNearby.RedrawItems(top, last, true);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // list shrank under us between the bounds check and the redraw
+            }
+        }
+
+        // =================================================================
+        // Nearby hex viewer tab
+        // =================================================================
+
+        private const int HexRowSize = 16;   // bytes per row
+
+        private int HexRowCount
+        {
+            get
+            {
+                switch (_cboHexRange.SelectedIndex)
+                {
+                    case 0:  return 16;
+                    case 2:  return 64;
+                    default: return 32;
+                }
+            }
+        }
+
+        /// <summary>Points the hex viewer at an address and switches to it.</summary>
+        private void ShowHex(long address)
+        {
+            _hexBase = address;
+            _txtHexAddress.Text = FormatAddress(address);
+
+            // Switch first: EnsureVisible cannot scroll a list on a tab page that has
+            // never been shown, because it has no laid-out viewport yet.
+            _tabs.SelectedTab = _tabHex;
+            LoadHex();
+        }
+
+        private void OnHexAddressKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            GoToTypedHexAddress();
+        }
+
+        private void GoToTypedHexAddress()
+        {
+            string text = _txtHexAddress.Text.Trim();
+            if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) text = text.Substring(2);
+
+            long address;
+            if (text.Length == 0 ||
+                !long.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out address))
+            {
+                MessageBox.Show(this, "Enter an address in hex, for example 20E0B000.",
+                                "Game Master", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _txtHexAddress.Focus();
+                _txtHexAddress.SelectAll();
+                return;
+            }
+
+            _hexBase = address;
+            LoadHex();
+        }
+
+        /// <summary>
+        /// Recomputes the visible window around the base address. The window is centred on
+        /// the base address so there are roughly equal bytes above and below it.
+        /// </summary>
+        private void LoadHex()
+        {
+            if (_hexBase < 0) return;
+
+            int rows = HexRowCount;
+            int bytes = rows * HexRowSize;
+
+            _hexStart = _hexBase - (long)(rows / 2) * HexRowSize;
+            if (_hexStart < 0) _hexStart = 0;
+            _hexRows = rows;
+
+            // Cache the whole window up front; each row renders from this buffer.
+            _hexBuf = new byte[bytes];
+            if (_mem.IsAttached)
+            {
+                int read = _mem.Read(_hexStart, _hexBuf, bytes);
+                if (read < bytes)
+                {
+                    // Near the end of the address space -- trim trailing rows that are
+                    // entirely unreadable so we don't render empty rows.
+                    Array.Resize(ref _hexBuf, read);
+                    _hexRows = Math.Max(1, read / HexRowSize);
+                }
+            }
+
+            _lvHex.VirtualListSize = _hexRows;
+            _lvHex.Invalidate();
+
+            if (!_mem.IsAttached)
+            {
+                _lblHexStatus.Text = "Not attached.";
+                return;
+            }
+            _lblHexStatus.Text = string.Format("{0} bytes around {1}",
+                                               bytes, FormatAddress(_hexBase));
+
+            ScrollHexToBase();
+        }
+
+        /// <summary>
+        /// Scrolls so the row holding the base address sits a few rows down rather than at
+        /// the very top, so the bytes before it are visible.
+        /// </summary>
+        private void ScrollHexToBase()
+        {
+            int baseRow = (int)((_hexBase - _hexStart) / HexRowSize);
+            if (baseRow < 0 || baseRow >= _lvHex.VirtualListSize) return;
+
+            int center = baseRow;
+            MethodInvoker scroll = delegate
+            {
+                if (_lvHex.IsDisposed || center >= _lvHex.VirtualListSize) return;
+                try
+                {
+                    _lvHex.EnsureVisible(_lvHex.VirtualListSize - 1);
+                    _lvHex.EnsureVisible(Math.Max(0, center - 4));
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    // list resized under us; harmless
+                }
+            };
+
+            if (_lvHex.IsHandleCreated) BeginInvoke(scroll);
+            else scroll();
+        }
+
+        private void OnRetrieveHexItem(object sender, RetrieveVirtualItemEventArgs e)
+        {
+            long address = _hexStart + (long)e.ItemIndex * HexRowSize;
+            int offset = e.ItemIndex * HexRowSize;
+            int len = Math.Min(HexRowSize, _hexBuf.Length - offset);
+
+            string hex;
+            string ascii;
+            if (len > 0)
+            {
+                hex = BitConverter.ToString(_hexBuf, offset, len).Replace('-', ' ');
+                // Pad the hex column to a fixed width so the ASCII column lines up even
+                // on the last (possibly short) row.
+                hex = hex.PadRight(HexRowSize * 3 - 1);
+                ascii = ToPrintableAscii(_hexBuf, offset, len);
+            }
+            else
+            {
+                hex = "";
+                ascii = "";
+            }
+
+            ListViewItem item = new ListViewItem(FormatAddress(address));
+            item.SubItems.Add(hex);
+            item.SubItems.Add(ascii);
+
+            // Highlight the row that holds the base address.
+            long baseEnd = _hexStart + (long)e.ItemIndex * HexRowSize + len - 1;
+            long rowStart = _hexStart + (long)e.ItemIndex * HexRowSize;
+            if (_hexBase >= rowStart && _hexBase <= baseEnd)
+            {
+                item.BackColor = Color.LightSteelBlue;
+                item.Font = new Font(_lvHex.Font, FontStyle.Bold);
+            }
+            e.Item = item;
+        }
+
+        /// <summary>Converts bytes to a printable ASCII string (non-printable = '.').</summary>
+        private static string ToPrintableAscii(byte[] data, int offset, int length)
+        {
+            char[] chars = new char[length];
+            for (int i = 0; i < length; i++)
+            {
+                byte b = data[offset + i];
+                chars[i] = b >= 0x20 && b < 0x7f ? (char)b : '.';
+            }
+            return new string(chars);
+        }
+
+        /// <summary>Re-reads the cached block and redraws only the on-screen rows.</summary>
+        private void RefreshHexValues()
+        {
+            if (_hexBase < 0 || !_mem.IsAttached) return;
+            if (_lvHex.VirtualListSize == 0) return;
+            if (_tabs.SelectedTab != _tabHex) return;   // not visible; skip the reads
+
+            int bytes = _hexRows * HexRowSize;
+            int read = _mem.Read(_hexStart, _hexBuf, bytes);
+            if (read < bytes) Array.Resize(ref _hexBuf, Math.Max(0, read));
+
+            try
+            {
+                int top = _lvHex.TopItem != null ? _lvHex.TopItem.Index : 0;
+                int rowHeight = _lvHex.TopItem != null && _lvHex.TopItem.Bounds.Height > 0
+                                    ? _lvHex.TopItem.Bounds.Height : 18;
+                int perPage = Math.Max(1, _lvHex.ClientSize.Height / rowHeight);
+                int last = Math.Min(_lvHex.VirtualListSize - 1, top + perPage + 1);
+                if (last >= top) _lvHex.RedrawItems(top, last, true);
             }
             catch (ArgumentOutOfRangeException)
             {
