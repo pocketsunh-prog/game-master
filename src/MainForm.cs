@@ -99,6 +99,7 @@ namespace GameMaster
         private ListView _lvHex;
         private TextBox  _txtHexAddress;
         private ComboBox _cboHexRange;
+        private ComboBox _cboHexRowSize;
         private Button   _btnHexGo;
         private Label    _lblHexStatus;
 
@@ -555,22 +556,37 @@ namespace GameMaster
             _cboHexRange = new ComboBox();
             _cboHexRange.DropDownStyle = ComboBoxStyle.DropDownList;
             _cboHexRange.Location = new Point(246, 9);
-            _cboHexRange.Size = new Size(110, 24);
+            _cboHexRange.Size = new Size(90, 24);
             _cboHexRange.Items.AddRange(new object[] { "16 rows", "32 rows", "64 rows" });
             _cboHexRange.SelectedIndex = 1;
             _cboHexRange.SelectedIndexChanged += delegate { if (_hexBase >= 0) LoadHex(); };
             _tabHex.Controls.Add(_cboHexRange);
 
+            Label lblRowSize = new Label();
+            lblRowSize.Text = "Cells:";
+            lblRowSize.Location = new Point(346, 12);
+            lblRowSize.Size = new Size(38, 18);
+            _tabHex.Controls.Add(lblRowSize);
+
+            _cboHexRowSize = new ComboBox();
+            _cboHexRowSize.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cboHexRowSize.Location = new Point(384, 9);
+            _cboHexRowSize.Size = new Size(70, 24);
+            _cboHexRowSize.Items.AddRange(new object[] { "8", "16" });
+            _cboHexRowSize.SelectedIndex = 1;
+            _cboHexRowSize.SelectedIndexChanged += delegate { if (_hexBase >= 0) LoadHex(); };
+            _tabHex.Controls.Add(_cboHexRowSize);
+
             _btnHexGo = new Button();
             _btnHexGo.Text = "Go";
-            _btnHexGo.Location = new Point(366, 8);
+            _btnHexGo.Location = new Point(464, 8);
             _btnHexGo.Size = new Size(64, 26);
             _btnHexGo.Click += delegate { GoToTypedHexAddress(); };
             _tabHex.Controls.Add(_btnHexGo);
 
             _lblHexStatus = new Label();
             _lblHexStatus.Text = "No address loaded.";
-            _lblHexStatus.Location = new Point(438, 13);
+            _lblHexStatus.Location = new Point(536, 13);
             _lblHexStatus.Size = new Size(230, 18);
             _lblHexStatus.ForeColor = Color.DimGray;
             _lblHexStatus.AutoEllipsis = true;
@@ -1414,7 +1430,11 @@ namespace GameMaster
         // Nearby hex viewer tab
         // =================================================================
 
-        private const int HexRowSize = 16;   // bytes per row
+        /// <summary>Bytes per row in the hex dump -- 8 or 16, chosen by the Cells selector.</summary>
+        private int HexRowSize
+        {
+            get { return _cboHexRowSize.SelectedIndex == 0 ? 8 : 16; }
+        }
 
         private int HexRowCount
         {
