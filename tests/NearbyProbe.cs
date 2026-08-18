@@ -57,7 +57,7 @@ internal static class NearbyProbe
         // Find the record the way a user would: scan for a value they can see.
         // Gold is distinctive enough to narrow quickly.
         ScanEngine engine = new ScanEngine(mem);
-        ScanResults r = engine.FirstScan(Type, BitConverter.GetBytes(4200), true, false);
+        ScanResults r = engine.FirstScan(Type, new byte[][] { BitConverter.GetBytes(4200) }, true, false);
         Console.WriteLine("scan for gold=4200 -> {0} hit(s)", r.Count);
         Check(r.Count > 0, "scan found the gold field");
         if (r.Count == 0) return;

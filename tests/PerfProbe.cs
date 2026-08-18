@@ -48,7 +48,7 @@ internal static class PerfProbe
 
                 sw.Restart();
                 ScanResults r1 = engine.FirstScan(ScanType.Int32,
-                                                  BitConverter.GetBytes(1337), true, false);
+                                                  new byte[][] { BitConverter.GetBytes(1337) }, true, false);
                 long firstMs = sw.ElapsedMilliseconds;
                 Console.WriteLine("first scan  : {0:N0} hit(s) in {1:N0} ms  ({2:N0} MB/s)",
                                   r1.Count, firstMs,

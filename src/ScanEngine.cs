@@ -154,6 +154,31 @@ namespace GameMaster
             return false;
         }
 
+        /// <summary>
+        /// Parses a comma-separated list of values, e.g. <c>"10,20,30"</c>. Each piece is
+        /// trimmed and parsed individually; the whole call fails if any piece is invalid.
+        /// A single value with no comma parses to a one-element array, so callers can
+        /// uniformly accept multi-value input.
+        /// </summary>
+        public static bool TryParseMulti(ScanType type, string text, out byte[][] values)
+        {
+            values = null;
+            if (text == null) return false;
+            text = text.Trim();
+            if (text.Length == 0) return false;
+
+            string[] parts = text.Split(',');
+            values = new byte[parts.Length][];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                byte[] b;
+                if (!TryParse(type, parts[i], out b))
+                    return false;
+                values[i] = b;
+            }
+            return true;
+        }
+
         public static string Format(ScanType type, byte[] buffer, int offset)
         {
             switch (type)
@@ -173,7 +198,7 @@ namespace GameMaster
         // First scan -- exact value across every committed writable region
         // -----------------------------------------------------------------
 
-        public unsafe ScanResults FirstScan(ScanType type, byte[] target, bool aligned,
+        public unsafe ScanResults FirstScan(ScanType type, byte[][] targets, bool aligned,
                                             bool includeMapped)
         {
             Truncated = false;
@@ -189,10 +214,25 @@ namespace GameMaster
             ScanResults results = new ScanResults(valueSize, 1024);
             byte[] buffer = new byte[SpanSize + 8];
 
-            int targetI32 = 0; long targetI64 = 0; float targetF32 = 0f;
-            if (type == ScanType.Int32) targetI32 = BitConverter.ToInt32(target, 0);
-            else if (type == ScanType.Int64) targetI64 = BitConverter.ToInt64(target, 0);
-            else targetF32 = BitConverter.ToSingle(target, 0);
+            // Decode every target up front so the per-candidate inner loop just compares
+            // against these scalars. Parallel arrays, one per type; only the array for the
+            // active type is populated.
+            int[] targetsI32 = null; long[] targetsI64 = null; float[] targetsF32 = null;
+            if (type == ScanType.Int32)
+            {
+                targetsI32 = new int[targets.Length];
+                for (int i = 0; i < targets.Length; i++) targetsI32[i] = BitConverter.ToInt32(targets[i], 0);
+            }
+            else if (type == ScanType.Int64)
+            {
+                targetsI64 = new long[targets.Length];
+                for (int i = 0; i < targets.Length; i++) targetsI64[i] = BitConverter.ToInt64(targets[i], 0);
+            }
+            else
+            {
+                targetsF32 = new float[targets.Length];
+                for (int i = 0; i < targets.Length; i++) targetsF32[i] = BitConverter.ToSingle(targets[i], 0);
+            }
 
             long scanned = 0;
             ReportProgress(0, totalBytes);
@@ -207,7 +247,7 @@ namespace GameMaster
                     int span = (int)Math.Min((long)SpanSize, region.End - pos);
 
                     if (!ScanSpan(pos, span, region.End, buffer, type, valueSize, stride,
-                                  targetI32, targetI64, targetF32, results))
+                                  targetsI32, targetsI64, targetsF32, results))
                     {
                         // A single unreadable page fails the whole read; retry finer so we
                         // do not throw away a megabyte of otherwise good memory.
@@ -217,7 +257,7 @@ namespace GameMaster
                         {
                             int subSpan = (int)Math.Min((long)SmallSpan, spanEnd - sub);
                             ScanSpan(sub, subSpan, region.End, buffer, type, valueSize, stride,
-                                     targetI32, targetI64, targetF32, results);
+                                     targetsI32, targetsI64, targetsF32, results);
                             sub += subSpan;
                         }
                     }
@@ -239,7 +279,7 @@ namespace GameMaster
         /// </summary>
         private unsafe bool ScanSpan(long start, int span, long regionEnd, byte[] buffer,
                                      ScanType type, int valueSize, int stride,
-                                     int targetI32, long targetI64, float targetF32,
+                                     int[] targetsI32, long[] targetsI64, float[] targetsF32,
                                      ScanResults results)
         {
             int want = (int)Math.Min((long)span + valueSize - 1, regionEnd - start);
@@ -258,16 +298,30 @@ namespace GameMaster
                     case ScanType.Int32:
                         for (int off = 0; off <= limit; off += stride)
                         {
-                            if (*(int*)(pb + off) == targetI32)
-                                if (!AddHit(results, start + off, buffer, off)) return true;
+                            int v = *(int*)(pb + off);
+                            for (int t = 0; t < targetsI32.Length; t++)
+                            {
+                                if (v == targetsI32[t])
+                                {
+                                    if (!AddHit(results, start + off, buffer, off)) return true;
+                                    break;   // value matched one target -- record once
+                                }
+                            }
                         }
                         break;
 
                     case ScanType.Int64:
                         for (int off = 0; off <= limit; off += stride)
                         {
-                            if (*(long*)(pb + off) == targetI64)
-                                if (!AddHit(results, start + off, buffer, off)) return true;
+                            long v = *(long*)(pb + off);
+                            for (int t = 0; t < targetsI64.Length; t++)
+                            {
+                                if (v == targetsI64[t])
+                                {
+                                    if (!AddHit(results, start + off, buffer, off)) return true;
+                                    break;
+                                }
+                            }
                         }
                         break;
 
@@ -275,10 +329,16 @@ namespace GameMaster
                         for (int off = 0; off <= limit; off += stride)
                         {
                             float v = *(float*)(pb + off);
-                            float d = v - targetF32;
-                            if (d < 0) d = -d;
-                            if (d < FloatEpsilon)
-                                if (!AddHit(results, start + off, buffer, off)) return true;
+                            for (int t = 0; t < targetsF32.Length; t++)
+                            {
+                                float d = v - targetsF32[t];
+                                if (d < 0) d = -d;
+                                if (d < FloatEpsilon)
+                                {
+                                    if (!AddHit(results, start + off, buffer, off)) return true;
+                                    break;
+                                }
+                            }
                         }
                         break;
                 }
@@ -307,7 +367,7 @@ namespace GameMaster
         /// The freshly read value becomes the new "previous" value, which is what makes the
         /// scan -> play -> scan-again loop converge.
         /// </summary>
-        public ScanResults NextScan(ScanResults prev, ScanType type, ScanFilter filter, byte[] target)
+        public ScanResults NextScan(ScanResults prev, ScanType type, ScanFilter filter, byte[][] targets)
         {
             Truncated = false;
 
@@ -322,12 +382,26 @@ namespace GameMaster
                 _mem.ReadValues(prev.Addresses, count, valueSize, current, ok);
             ReportProgress(count / 2, count);
 
-            int targetI32 = 0; long targetI64 = 0; float targetF32 = 0f;
+            // Only the Exact filter compares against typed targets; the relative filters
+            // (increased/decreased/changed/unchanged) compare against the previous value.
+            int[] targetsI32 = null; long[] targetsI64 = null; float[] targetsF32 = null;
             if (filter == ScanFilter.Exact)
             {
-                if (type == ScanType.Int32) targetI32 = BitConverter.ToInt32(target, 0);
-                else if (type == ScanType.Int64) targetI64 = BitConverter.ToInt64(target, 0);
-                else targetF32 = BitConverter.ToSingle(target, 0);
+                if (type == ScanType.Int32)
+                {
+                    targetsI32 = new int[targets.Length];
+                    for (int i = 0; i < targets.Length; i++) targetsI32[i] = BitConverter.ToInt32(targets[i], 0);
+                }
+                else if (type == ScanType.Int64)
+                {
+                    targetsI64 = new long[targets.Length];
+                    for (int i = 0; i < targets.Length; i++) targetsI64[i] = BitConverter.ToInt64(targets[i], 0);
+                }
+                else
+                {
+                    targetsF32 = new float[targets.Length];
+                    for (int i = 0; i < targets.Length; i++) targetsF32[i] = BitConverter.ToSingle(targets[i], 0);
+                }
             }
 
             ScanResults next = new ScanResults(valueSize, Math.Min(count + 16, 1 << 20));
@@ -339,7 +413,7 @@ namespace GameMaster
 
                 int off = i * valueSize;
                 if (Matches(type, filter, current, off, prev.Values, off,
-                            targetI32, targetI64, targetF32))
+                            targetsI32, targetsI64, targetsF32))
                 {
                     next.Add(prev.Addresses[i], current, off);
                 }
@@ -353,7 +427,7 @@ namespace GameMaster
 
         private static bool Matches(ScanType type, ScanFilter filter,
                                     byte[] cur, int curOff, byte[] old, int oldOff,
-                                    int targetI32, long targetI64, float targetF32)
+                                    int[] targetsI32, long[] targetsI64, float[] targetsF32)
         {
             switch (type)
             {
@@ -363,7 +437,10 @@ namespace GameMaster
                     int o = BitConverter.ToInt32(old, oldOff);
                     switch (filter)
                     {
-                        case ScanFilter.Exact:     return c == targetI32;
+                        case ScanFilter.Exact:
+                            for (int t = 0; t < targetsI32.Length; t++)
+                                if (c == targetsI32[t]) return true;
+                            return false;
                         case ScanFilter.Increased: return c > o;
                         case ScanFilter.Decreased: return c < o;
                         case ScanFilter.Changed:   return c != o;
@@ -377,7 +454,10 @@ namespace GameMaster
                     long o = BitConverter.ToInt64(old, oldOff);
                     switch (filter)
                     {
-                        case ScanFilter.Exact:     return c == targetI64;
+                        case ScanFilter.Exact:
+                            for (int t = 0; t < targetsI64.Length; t++)
+                                if (c == targetsI64[t]) return true;
+                            return false;
                         case ScanFilter.Increased: return c > o;
                         case ScanFilter.Decreased: return c < o;
                         case ScanFilter.Changed:   return c != o;
@@ -397,11 +477,13 @@ namespace GameMaster
                     switch (filter)
                     {
                         case ScanFilter.Exact:
-                        {
-                            float e = c - targetF32;
-                            if (e < 0) e = -e;
-                            return e < FloatEpsilon;
-                        }
+                            for (int t = 0; t < targetsF32.Length; t++)
+                            {
+                                float e = c - targetsF32[t];
+                                if (e < 0) e = -e;
+                                if (e < FloatEpsilon) return true;
+                            }
+                            return false;
                         case ScanFilter.Increased: return d >  FloatEpsilon;
                         case ScanFilter.Decreased: return d < -FloatEpsilon;
                         case ScanFilter.Changed:   return d > FloatEpsilon || d < -FloatEpsilon;

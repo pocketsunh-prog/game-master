@@ -29,7 +29,9 @@ processes refuse to open.
    Service and system processes are hidden; tick `Show service and system processes` to
    include them.
 2. **First Scan** — type the value you can see in-game (gold, HP, ammo), pick the type,
-   hit `First Scan`. Expect thousands of hits; that's normal.
+   hit `First Scan`. Expect thousands of hits; that's normal. To scan for several values at
+   once, separate them with commas, e.g. `10, 20, 30` — an address matches if it equals *any*
+   of the values. The same syntax works with the `Exact value` filter in Next Scan.
 3. **Play, then filter** — let the value change in-game, then hit `Next Scan`:
    - `Exact value` — you can read the new number on screen
    - `Increased` / `Decreased` — the number moved but you can't read it

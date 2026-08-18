@@ -64,14 +64,14 @@ internal static class Harness
 
         ScanEngine engine = new ScanEngine(mem);
 
-        ScanResults r = engine.FirstScan(ScanType.Int32, BitConverter.GetBytes(1000), true, false);
+        ScanResults r = engine.FirstScan(ScanType.Int32, new byte[][] { BitConverter.GetBytes(1000) }, true, false);
         Console.WriteLine("first scan  value=1000        -> {0} hit(s)", r.Count);
         Check(r.Count > 0, "first scan found the value");
 
         // Change it in the target, then filter by the new exact value.
         Send("+"); Send("+"); Send("+");
         WaitForLine("int = 1003");
-        r = engine.NextScan(r, ScanType.Int32, ScanFilter.Exact, BitConverter.GetBytes(1003));
+        r = engine.NextScan(r, ScanType.Int32, ScanFilter.Exact, new byte[][] { BitConverter.GetBytes(1003) });
         Console.WriteLine("next scan   exact=1003        -> {0} hit(s)", r.Count);
         Check(r.Count > 0, "exact filter kept the real address");
 
@@ -125,13 +125,13 @@ internal static class Harness
 
         ScanEngine engine = new ScanEngine(mem);
 
-        ScanResults r = engine.FirstScan(ScanType.Float, BitConverter.GetBytes(100.5f), true, false);
+        ScanResults r = engine.FirstScan(ScanType.Float, new byte[][] { BitConverter.GetBytes(100.5f) }, true, false);
         Console.WriteLine("first scan  value=100.5       -> {0} hit(s)", r.Count);
         Check(r.Count > 0, "float first scan found the value");
 
         Send("]");
         WaitForLine("float = 102");
-        r = engine.NextScan(r, ScanType.Float, ScanFilter.Exact, BitConverter.GetBytes(102f));
+        r = engine.NextScan(r, ScanType.Float, ScanFilter.Exact, new byte[][] { BitConverter.GetBytes(102f) });
         Console.WriteLine("next scan   exact=102         -> {0} hit(s)", r.Count);
         Check(r.Count > 0, "float exact filter kept the real address");
 

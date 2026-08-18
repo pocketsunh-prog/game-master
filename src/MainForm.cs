@@ -832,10 +832,12 @@ namespace GameMaster
             if (_scanning || !EnsureAttached()) return;
 
             ScanType type = SelectedType;
-            byte[] target;
-            if (!ScanEngine.TryParse(type, _txtValue.Text, out target))
+            byte[][] targets;
+            if (!ScanEngine.TryParseMulti(type, _txtValue.Text, out targets))
             {
-                MessageBox.Show(this, "Enter a valid " + TypeName(type) + " value to scan for.",
+                MessageBox.Show(this, "Enter a valid " + TypeName(type) +
+                                      " value to scan for.\r\nMultiple values can be " +
+                                      "separated by commas, e.g.  10, 20, 30",
                                 "Game Master", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 _txtValue.Focus();
                 return;
@@ -847,7 +849,7 @@ namespace GameMaster
 
             StartScan(delegate
             {
-                return _engine.FirstScan(type, target, aligned, mapped);
+                return _engine.FirstScan(type, targets, aligned, mapped);
             });
         }
 
@@ -862,12 +864,13 @@ namespace GameMaster
             }
 
             ScanFilter filter = SelectedFilter;
-            byte[] target = null;
+            byte[][] targets = null;
             if (filter == ScanFilter.Exact &&
-                !ScanEngine.TryParse(_resultType, _txtValue.Text, out target))
+                !ScanEngine.TryParseMulti(_resultType, _txtValue.Text, out targets))
             {
                 MessageBox.Show(this, "Enter a valid " + TypeName(_resultType) +
-                                      " value, or pick a filter such as Increased.",
+                                      " value, or pick a filter such as Increased.\r\n" +
+                                      "Multiple values can be separated by commas, e.g.  10, 20, 30",
                                 "Game Master", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 _txtValue.Focus();
                 return;
@@ -878,7 +881,7 @@ namespace GameMaster
 
             StartScan(delegate
             {
-                return _engine.NextScan(prev, type, filter, target);
+                return _engine.NextScan(prev, type, filter, targets);
             });
         }
 
