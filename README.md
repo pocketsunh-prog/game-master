@@ -30,7 +30,7 @@ processes refuse to open.
    include them.
 2. **First Scan** — type the value you can see in-game (gold, HP, ammo), pick the type,
    hit `First Scan`. Expect thousands of hits; that's normal. To scan for several values at
-   once, separate them with commas, e.g. `10, 20, 30` — an address matches if it equals *any*
+   once, separate them with commas to scan for an array of values, e.g. `10, 20, 30` means scan for array[0]=10, array[1]=20, array[2]=30 — an address matches if it equals *any*
    of the values. The same syntax works with the `Exact value` filter in Next Scan.
 3. **Play, then filter** — let the value change in-game, then hit `Next Scan`:
    - `Exact value` — you can read the new number on screen

@@ -31,11 +31,13 @@ namespace GameMaster
         public byte[] Values;     // flat, stride = ValueSize
         public int    Count;
         public int    ValueSize;
+        public int    ArrayLength; // 1 for a single-value scan, >1 for an array scan
 
-        public ScanResults(int valueSize, int capacity)
+        public ScanResults(int valueSize, int arrayLength, int capacity)
         {
             if (capacity < 1024) capacity = 1024;
             ValueSize = valueSize;
+            ArrayLength = arrayLength;
             Addresses = new long[capacity];
             Values = new byte[(long)capacity * valueSize > int.MaxValue
                                   ? int.MaxValue
@@ -211,7 +213,7 @@ namespace GameMaster
             long totalBytes = 0;
             for (int i = 0; i < regions.Count; i++) totalBytes += regions[i].Size;
 
-            ScanResults results = new ScanResults(valueSize, 1024);
+            ScanResults results = new ScanResults(valueSize * targets.Length, targets.Length, 1024);
             byte[] buffer = new byte[SpanSize + 8];
 
             // Decode every target up front so the per-candidate inner loop just compares
@@ -273,22 +275,29 @@ namespace GameMaster
         }
 
         /// <summary>
-        /// Scans candidate positions in [start, start+span). Reads valueSize-1 extra bytes so a
+        /// Scans candidate positions in [start, start+span). Reads arrayBytes-1 extra bytes so a
         /// value straddling the span boundary is still found, without rescanning it next span.
         /// Returns false if the region could not be read at all.
+        /// For an array scan (targets.Length > 1) an address matches only if it begins a
+        /// contiguous run equal to the whole target array, e.g. "10,20,30" matches a
+        /// location holding [10][20][30] in sequence.
         /// </summary>
         private unsafe bool ScanSpan(long start, int span, long regionEnd, byte[] buffer,
                                      ScanType type, int valueSize, int stride,
                                      int[] targetsI32, long[] targetsI64, float[] targetsF32,
                                      ScanResults results)
         {
-            int want = (int)Math.Min((long)span + valueSize - 1, regionEnd - start);
-            if (want < valueSize) return true;   // nothing addressable here
+            int n = targetsI32 != null ? targetsI32.Length
+                : targetsI64 != null ? targetsI64.Length
+                : targetsF32.Length;
+            int arrayBytes = valueSize * n;   // bytes for the whole array
+            int want = (int)Math.Min((long)span + arrayBytes - valueSize, regionEnd - start);
+            if (want < arrayBytes) return true;   // nothing addressable here
 
             int got = _mem.Read(start, buffer, want);
-            if (got < valueSize) return false;
+            if (got < arrayBytes) return false;
 
-            int limit = Math.Min(got - valueSize, span - 1);
+            int limit = Math.Min(got - arrayBytes, span - 1);
             if (limit < 0) return true;
 
             fixed (byte* pb = buffer)
@@ -298,14 +307,9 @@ namespace GameMaster
                     case ScanType.Int32:
                         for (int off = 0; off <= limit; off += stride)
                         {
-                            int v = *(int*)(pb + off);
-                            for (int t = 0; t < targetsI32.Length; t++)
+                            if (MatchArrayI32(pb + off, n, targetsI32))
                             {
-                                if (v == targetsI32[t])
-                                {
-                                    if (!AddHit(results, start + off, buffer, off)) return true;
-                                    break;   // value matched one target -- record once
-                                }
+                                if (!AddHit(results, start + off, buffer, off)) return true;
                             }
                         }
                         break;
@@ -313,14 +317,9 @@ namespace GameMaster
                     case ScanType.Int64:
                         for (int off = 0; off <= limit; off += stride)
                         {
-                            long v = *(long*)(pb + off);
-                            for (int t = 0; t < targetsI64.Length; t++)
+                            if (MatchArrayI64(pb + off, n, targetsI64))
                             {
-                                if (v == targetsI64[t])
-                                {
-                                    if (!AddHit(results, start + off, buffer, off)) return true;
-                                    break;
-                                }
+                                if (!AddHit(results, start + off, buffer, off)) return true;
                             }
                         }
                         break;
@@ -328,20 +327,47 @@ namespace GameMaster
                     case ScanType.Float:
                         for (int off = 0; off <= limit; off += stride)
                         {
-                            float v = *(float*)(pb + off);
-                            for (int t = 0; t < targetsF32.Length; t++)
+                            if (MatchArrayF32(pb + off, n, targetsF32))
                             {
-                                float d = v - targetsF32[t];
-                                if (d < 0) d = -d;
-                                if (d < FloatEpsilon)
-                                {
-                                    if (!AddHit(results, start + off, buffer, off)) return true;
-                                    break;
-                                }
+                                if (!AddHit(results, start + off, buffer, off)) return true;
                             }
                         }
                         break;
                 }
+            }
+            return true;
+        }
+
+        /// <summary>Returns true if the n consecutive Int32 values at p equal the targets.</summary>
+        private static unsafe bool MatchArrayI32(byte* p, int n, int[] targets)
+        {
+            int* ip = (int*)p;
+            for (int i = 0; i < n; i++)
+            {
+                if (ip[i] != targets[i]) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Returns true if the n consecutive Int64 values at p equal the targets.</summary>
+        private static unsafe bool MatchArrayI64(byte* p, int n, long[] targets)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if (*(long*)(p + i * 8) != targets[i]) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Returns true if the n consecutive Float values at p equal the targets (within tolerance).</summary>
+        private static unsafe bool MatchArrayF32(byte* p, int n, float[] targets)
+        {
+            float* fp = (float*)p;
+            for (int i = 0; i < n; i++)
+            {
+                float d = fp[i] - targets[i];
+                if (d < 0) d = -d;
+                if (d >= FloatEpsilon) return false;
             }
             return true;
         }
@@ -404,7 +430,7 @@ namespace GameMaster
                 }
             }
 
-            ScanResults next = new ScanResults(valueSize, Math.Min(count + 16, 1 << 20));
+            ScanResults next = new ScanResults(valueSize, prev.ArrayLength, Math.Min(count + 16, 1 << 20));
 
             for (int i = 0; i < count; i++)
             {
@@ -438,9 +464,7 @@ namespace GameMaster
                     switch (filter)
                     {
                         case ScanFilter.Exact:
-                            for (int t = 0; t < targetsI32.Length; t++)
-                                if (c == targetsI32[t]) return true;
-                            return false;
+                            return MatchArrayExactI32(cur, curOff, targetsI32);
                         case ScanFilter.Increased: return c > o;
                         case ScanFilter.Decreased: return c < o;
                         case ScanFilter.Changed:   return c != o;
@@ -455,9 +479,7 @@ namespace GameMaster
                     switch (filter)
                     {
                         case ScanFilter.Exact:
-                            for (int t = 0; t < targetsI64.Length; t++)
-                                if (c == targetsI64[t]) return true;
-                            return false;
+                            return MatchArrayExactI64(cur, curOff, targetsI64);
                         case ScanFilter.Increased: return c > o;
                         case ScanFilter.Decreased: return c < o;
                         case ScanFilter.Changed:   return c != o;
@@ -477,13 +499,7 @@ namespace GameMaster
                     switch (filter)
                     {
                         case ScanFilter.Exact:
-                            for (int t = 0; t < targetsF32.Length; t++)
-                            {
-                                float e = c - targetsF32[t];
-                                if (e < 0) e = -e;
-                                if (e < FloatEpsilon) return true;
-                            }
-                            return false;
+                            return MatchArrayExactF32(cur, curOff, targetsF32);
                         case ScanFilter.Increased: return d >  FloatEpsilon;
                         case ScanFilter.Decreased: return d < -FloatEpsilon;
                         case ScanFilter.Changed:   return d > FloatEpsilon || d < -FloatEpsilon;
@@ -493,6 +509,36 @@ namespace GameMaster
                 }
             }
             return false;
+        }
+
+        /// <summary>For an array scan the Exact filter must match every element, not just one.</summary>
+        private static bool MatchArrayExactI32(byte[] cur, int curOff, int[] targets)
+        {
+            for (int i = 0; i < targets.Length; i++)
+            {
+                if (BitConverter.ToInt32(cur, curOff + i * 4) != targets[i]) return false;
+            }
+            return true;
+        }
+
+        private static bool MatchArrayExactI64(byte[] cur, int curOff, long[] targets)
+        {
+            for (int i = 0; i < targets.Length; i++)
+            {
+                if (BitConverter.ToInt64(cur, curOff + i * 8) != targets[i]) return false;
+            }
+            return true;
+        }
+
+        private static bool MatchArrayExactF32(byte[] cur, int curOff, float[] targets)
+        {
+            for (int i = 0; i < targets.Length; i++)
+            {
+                float e = BitConverter.ToSingle(cur, curOff + i * 4) - targets[i];
+                if (e < 0) e = -e;
+                if (e >= FloatEpsilon) return false;
+            }
+            return true;
         }
 
         private void ReportProgress(long done, long total)

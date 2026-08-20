@@ -818,6 +818,13 @@ namespace GameMaster
             return true;
         }
 
+        /// <summary>True when the value box holds a comma-separated list (an array scan).</summary>
+        private bool IsArrayInput(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            return text.IndexOf(',') >= 0;
+        }
+
         private void DetachDead()
         {
             _mem.Detach();
@@ -836,8 +843,8 @@ namespace GameMaster
             if (!ScanEngine.TryParseMulti(type, _txtValue.Text, out targets))
             {
                 MessageBox.Show(this, "Enter a valid " + TypeName(type) +
-                                      " value to scan for.\r\nMultiple values can be " +
-                                      "separated by commas, e.g.  10, 20, 30",
+                                      " value to scan for.\r\nTo scan for an array of " +
+                                      "values, separate them with commas, e.g.  10, 20, 30",
                                 "Game Master", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 _txtValue.Focus();
                 return;
@@ -870,7 +877,7 @@ namespace GameMaster
             {
                 MessageBox.Show(this, "Enter a valid " + TypeName(_resultType) +
                                       " value, or pick a filter such as Increased.\r\n" +
-                                      "Multiple values can be separated by commas, e.g.  10, 20, 30",
+                                      "To scan for an array, separate values with commas, e.g.  10, 20, 30",
                                 "Game Master", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 _txtValue.Focus();
                 return;
@@ -1016,9 +1023,16 @@ namespace GameMaster
             _btnNew.Enabled = idle;
             _btnStop.Enabled = _scanning;
 
+            // Array scans only support the Exact filter; the relative filters compare a
+            // single element, which is meaningless once the result set holds arrays.
+            bool isArrayScan = _results != null && _results.ArrayLength > 1;
+            if (isArrayScan && SelectedFilter != ScanFilter.Exact)
+                _cboFilter.SelectedIndex = 0;
+
             // Relative filters do not need a typed value.
             bool needsValue = !_hasFirstScan || SelectedFilter == ScanFilter.Exact;
             _txtValue.Enabled = idle && needsValue;
+            _cboFilter.Enabled = idle && _hasFirstScan && !isArrayScan;
 
             _lvFrozen.Enabled = attached;
             _btnSaveFrozen.Enabled = attached;
