@@ -70,7 +70,7 @@ internal static class Harness
 
         // Change it in the target, then filter by the new exact value.
         Send("+"); Send("+"); Send("+");
-        WaitForLine("int = 1003");
+        Check(WaitForLine("int = 1003"), "target applied the three increments");
         r = engine.NextScan(r, ScanType.Int32, ScanFilter.Exact, new byte[][] { BitConverter.GetBytes(1003) });
         Console.WriteLine("next scan   exact=1003        -> {0} hit(s)", r.Count);
         Check(r.Count > 0, "exact filter kept the real address");
@@ -220,23 +220,34 @@ internal static class Harness
 
     /// <summary>
     /// Waits for the target to print a line containing the given text. Contains, not
-    /// StartsWith: the target reports both values on one line.
+    /// StartsWith: the target reports both values on one line. The whole captured output is
+    /// searched, not just what arrived after the call: a fast target can print the answer
+    /// before the wait starts, and every needle here names a value the run reaches once.
     /// </summary>
     private static bool WaitForLine(string needle)
     {
         DateTime deadline = DateTime.UtcNow.AddSeconds(6);
-        int start;
-        lock (_output) start = _output.Count;
 
         while (DateTime.UtcNow < deadline)
         {
             lock (_output)
             {
-                for (int i = start; i < _output.Count; i++)
+                for (int i = 0; i < _output.Count; i++)
                     if (_output[i].IndexOf(needle, StringComparison.Ordinal) >= 0)
                         return true;
             }
             Thread.Sleep(50);
+        }
+
+        // A timeout is almost always "the command never reached the target", so show what
+        // the target did say; otherwise the CI log only proves the expectation failed.
+        Console.WriteLine("  (timeout waiting for \"{0}\"; last target output:)", needle);
+        lock (_output)
+        {
+            int first = Math.Max(0, _output.Count - 6);
+            for (int i = first; i < _output.Count; i++)
+                Console.WriteLine("    | " + _output[i]);
+            if (_output.Count == 0) Console.WriteLine("    | (no output captured)");
         }
         return false;
     }
