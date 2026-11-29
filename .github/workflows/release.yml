@@ -1,0 +1,92 @@
+name: Release
+
+# Pushing a v* tag builds the app with the same in-box compiler a user would use,
+# runs the headless harness against it, then publishes the zip as a release asset.
+# The tag also produces the README's "Download the latest release" link.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label for the zip, e.g. v1.0.0"
+        required: false
+        default: "v0.0.0-dev"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build, test and publish
+    runs-on: windows-latest
+
+    env:
+      VERSION: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Check the in-box C# compiler is present
+        shell: cmd
+        run: |
+          if not exist "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" (
+              echo ERROR: csc.exe not found - the runner has no .NET Framework 4.x
+              exit /b 1
+          )
+          echo Using the compiler that ships with Windows.
+
+      - name: Build app and probes
+        shell: cmd
+        run: build.bat test
+
+      - name: Run the end-to-end harness
+        shell: cmd
+        run: bin\Harness.exe
+
+      - name: Package the download zip
+        shell: cmd
+        run: package.bat %VERSION%
+
+      - name: Write SHA-256 checksums
+        shell: pwsh
+        run: |
+          Get-FileHash dist\*.zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content dist\SHA256SUMS.txt -Encoding ascii
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Keep the zip as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameMaster-${{ env.VERSION }}-win64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish the GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Game Master ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            Standalone Windows build of Game Master — no installer, no runtime to install.
+
+            Download `GameMaster-${{ github.ref_name }}-win64.zip`, unzip it anywhere and run
+            `GameMaster.exe`. Accept the UAC prompt; administrator rights are required to open
+            game processes.
+
+            The zip also contains `DummyTarget.exe`, a practice target, and the README.
+
+            Unsigned binary: Windows SmartScreen may ask you to confirm — choose
+            *More info → Run anyway*, or build it from the tag's source with `build.bat`.
+            Verify the download against `SHA256SUMS.txt` if you like.
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true

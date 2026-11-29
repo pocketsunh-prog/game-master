@@ -3,6 +3,9 @@ bin/
 *.exe
 *.pdb
 
+# Release packaging output (package.bat)
+dist/
+
 # Leftover scratch directory
 tmp/
 

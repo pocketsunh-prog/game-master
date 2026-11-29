@@ -4,10 +4,33 @@ A Cheat-Engine-style memory scanner for Windows. Attach to a running game, searc
 value, keep filtering as the value changes in-game until one address survives, then click it
 and overwrite the value — optionally freezing it so the game can't change it back.
 
-Single WinForms app, no dependencies, no SDK required. Builds with the C# compiler that
-ships in the box with Windows.
+Single WinForms app, no dependencies, no SDK required. One 56 KB exe.
 
-## Build
+## Download
+
+**[Download the latest release →](https://github.com/pocketsunh-prog/game-master/releases/latest)**
+
+Grab `GameMaster-vX.Y.Z-win64.zip`, unzip anywhere, and double-click `GameMaster.exe`.
+No installer and nothing else to install — the zip is just the app.
+
+| File | What it is |
+| --- | --- |
+| `GameMaster.exe` | the scanner. Double-click it; say **Yes** to the UAC prompt. |
+| `DummyTarget.exe` | optional practice target, so you can learn the loop without a game. |
+| `README.md` | this file. |
+
+**Requirements:** Windows 10 or 11, 64-bit. Administrator rights (the app asks for them) —
+without them most game processes refuse to open.
+
+**SmartScreen:** the exe is not code-signed, so the first launch may show *"Windows protected
+your PC"*. Choose **More info → Run anyway**, or [build it yourself](#build-from-source) —
+it is ~1,500 lines of readable C# and the build needs nothing but Windows.
+
+> Only builds from a tagged commit are published. Every release is produced by
+> [`.github\workflows\release.yml`](.github/workflows/release.yml) running the same
+> `build.bat` described below, so the download can be rebuilt from source at any time.
+
+## Build from source
 
 ```
 build.bat
@@ -16,12 +39,27 @@ build.bat
 Produces `bin\GameMaster.exe` and `bin\DummyTarget.exe`. There is no project file — the batch
 script calls `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` directly.
 
+To make a distributable zip the way a release does:
+
+```
+package.bat v1.0.0
+```
+
+That builds both exes and writes `dist\GameMaster-v1.0.0-win64.zip` containing
+`GameMaster.exe`, `DummyTarget.exe` and this README. Push a tag and the same thing is built
+and attached to a GitHub release automatically:
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
 > The in-box compiler only supports **C# 5**: no string interpolation, no `?.`, no `nameof`,
 > no `async`/`await`. Keep to that when editing `src\`.
 
 ## Use
 
-Run `bin\GameMaster.exe`. It requests administrator rights — without them most game
+Run `GameMaster.exe`. It requests administrator rights — without them most game
 processes refuse to open.
 
 1. **Attach** — pick the game in the process list, hit `Attach`. The list shows windowed
@@ -132,6 +170,57 @@ renders, including that the browsed address is highlighted and the view scrolls 
 > the Service Control Manager for the real set of service pids and falls back to the
 > session check only if that query fails. The probe covers this case specifically.
 
+## Feature ideas
+
+Not built yet. Roughly ordered by value for the effort, so a good starting point for
+contributions:
+
+### Small wins
+
+- **Undo last scan** — keep the last few `ScanResults` and step back when a filter was a
+  mistake. The engine already returns a fresh result set per pass, so this is cheap.
+- **More value types** — `Byte`, `2 Bytes (Int16)`, `Double`, and fixed-length strings.
+  The scanner already works on raw bytes; only parsing, formatting and `SizeOf` care.
+- **Copy / export results** — copy the selected address, or export the visible list to CSV
+  to work on it outside the tool.
+- **Min / max / between filters** — "value between 10 and 50", "greater than 1000". These
+  often halve the number of scan passes you need.
+- **Hotkeys** — toggle a freeze, or re-write a value, without alt-tabbing out of the game.
+- **Remember the last process** — preselect it on launch instead of hunting the dropdown.
+- **Freeze interval + "Freeze all"** — the 100 ms tick is fixed today.
+- **Sort and de-duplicate results** — sort by address, and collapse the several overlapping
+  hits a non-aligned scan produces for one value.
+
+### Medium
+
+- **Module filter and module-relative addresses** — scan only a chosen module, and save
+  `address - module base` so bookmarks survive a restart for values that live in code
+  (ASLR moves the module, not the offset inside it).
+- **Array-of-bytes (AOB) scan with wildcards** — e.g. `48 8B ?? ?? 89` to find a signature
+  rather than a value. Useful when the number you want is not unique.
+- **Scan for "unknown initial value"** — first scan with no value at all, then converge with
+  `Increased` / `Decreased`. Standard Cheat Engine workflow; would need to keep a value
+  snapshot per hit, which `ScanResults` already does.
+- **Watch list** — pin addresses outside the scan table, show live delta and min/max with
+  a small sparkline, so you can see which of several candidates actually moves.
+- **Save / load scan results** — dump the current candidate set to disk so a long
+  narrowing session survives closing the app.
+- **Write arbitrary bytes** — a "write hex" box in the nearby/hex viewer, not just typed
+  numbers.
+
+### Larger
+
+- **Pointer scan / pointer paths** — follow a pointer chain from a static module address to
+  a dynamic one, so you find the same value after a restart without scanning again. The
+  single biggest gap versus Cheat Engine; needs a reverse index of pointer values, so
+  memory-hungry.
+- **"Find what writes this address"** — requires hardware breakpoints through a debugger
+  rather than `ReadProcessMemory`, and an assembly-level disassembly view.
+- **Script table** — Lua or a tiny expression language to apply a set of patches at once.
+- **Dark theme and DPI polish** — the UI is a fixed Segoe UI 9pt layout today.
+
+Have an idea that belongs here? Open an issue.
+
 ## Layout
 
 | Path | Contents |
@@ -144,6 +233,9 @@ renders, including that the browsed address is highlighted and the view scrolls 
 | `src\SaveData.cs` | Save/load the saved-address table to per-process XML files; `SavedEntry`/`SaveFile` DTOs, byte[]/hex helpers, `SaveData.Save/Load` |
 | `tools\DummyTarget.cs` | Practice target (now also holds a pinned `PlayerStats` record for the nearby probe) |
 | `tests\` | Harness, perf probe, process-list probe, nearby probe, nearby UI probe |
+| `build.bat` | Build with the in-box compiler; `build.bat test` also builds the probes |
+| `package.bat` | Build and zip the two exes plus this README into `dist\` |
+| `.github\workflows\release.yml` | Build, test and publish that zip on a `v*` tag |
 
 Two implementation details are load-bearing and easy to break:
 
@@ -160,5 +252,6 @@ Two implementation details are load-bearing and easy to break:
   is for offline/single-player processes and its own dummy target.
 - **No pointer scanning.** Addresses found here are usually not stable across restarts —
   after relaunching the game you have to scan again.
+- **No undo.** `New` clears the results; there is no way back to the previous list.
 - Scans stop at 5,000,000 hits; the counter shows `[capped]` when that happens. Scanning for
   a value like `0` will hit this — search for something more distinctive.
