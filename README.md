@@ -235,7 +235,7 @@ Have an idea that belongs here? Open an issue.
 | `tests\` | Harness, perf probe, process-list probe, nearby probe, nearby UI probe |
 | `build.bat` | Build with the in-box compiler; `build.bat test` also builds the probes |
 | `package.bat` | Build and zip the two exes plus this README into `dist\` |
-| `.github\workflows\release.yml` | Build, test and publish that zip on a `v*` tag |
+| `.github\workflows\release.yml` | Build and publish that zip on a `v*` tag |
 
 Two implementation details are load-bearing and easy to break:
 
