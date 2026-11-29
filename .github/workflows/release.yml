@@ -25,6 +25,8 @@ jobs:
 
     env:
       VERSION: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}
+      # Trace lines make a slow-runner failure diagnosable from the job log alone.
+      HARNESS_TRACE: "1"
 
     steps:
       - name: Check out source

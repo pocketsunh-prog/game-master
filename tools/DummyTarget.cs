@@ -28,6 +28,13 @@ internal static class DummyTarget
     private static float _floatValue = 100.5f;
     private static volatile bool _running = true;
 
+    // Set by the harness: prefixes each report with milliseconds since start, so a log
+    // shows when a command was actually applied rather than only when it was sent.
+    private static readonly bool _trace =
+        Environment.GetEnvironmentVariable("DUMMYTARGET_TRACE") == "1";
+    private static readonly System.Diagnostics.Stopwatch _clock =
+        System.Diagnostics.Stopwatch.StartNew();
+
     // Pinned so the neighbourhood stays put while the scanner walks it -- a moving GC
     // heap would invalidate an address between the scan and the read.
     private static readonly PlayerStats[] _statsHolder = new PlayerStats[1];
@@ -83,10 +90,10 @@ internal static class DummyTarget
 
             switch (c)
             {
-                case '+': _intValue++; Print(); break;
-                case '-': _intValue--; Print(); break;
-                case ']': _floatValue += 1.5f; Print(); break;
-                case '[': _floatValue -= 1.5f; Print(); break;
+                case '+': _intValue++; if (_trace) TraceCommand(c); Print(); break;
+                case '-': _intValue--; if (_trace) TraceCommand(c); Print(); break;
+                case ']': _floatValue += 1.5f; if (_trace) TraceCommand(c); Print(); break;
+                case '[': _floatValue -= 1.5f; if (_trace) TraceCommand(c); Print(); break;
                 case 'p': Print(); break;
                 case 's': PrintStats(); break;
                 case 'q': _running = false; break;
@@ -114,6 +121,14 @@ internal static class DummyTarget
 
     private static void Print()
     {
-        Console.WriteLine("int = {0}    float = {1}", _intValue, _floatValue);
+        string line = string.Format("int = {0}    float = {1}", _intValue, _floatValue);
+        if (_trace) line = string.Format("[{0,7}ms] ", _clock.ElapsedMilliseconds) + line;
+        Console.WriteLine(line);
+    }
+
+    private static void TraceCommand(char c)
+    {
+        Console.WriteLine("[{0,7}ms] applied '{1}'    (int now {2})",
+                          _clock.ElapsedMilliseconds, c, _intValue);
     }
 }

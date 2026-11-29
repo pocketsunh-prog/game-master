@@ -17,6 +17,11 @@ internal static class Harness
     private static readonly List<string> _output = new List<string>();
     private static int _failures;
 
+    private static readonly bool _trace =
+        Environment.GetEnvironmentVariable("HARNESS_TRACE") == "1";
+    private static readonly System.Diagnostics.Stopwatch _clock =
+        System.Diagnostics.Stopwatch.StartNew();
+
     private static int Main(string[] args)
     {
         string exe = args.Length > 0
@@ -159,6 +164,9 @@ internal static class Harness
         psi.RedirectStandardInput = true;
         psi.RedirectStandardOutput = true;
         psi.CreateNoWindow = true;
+        // Stamp the target's lines with elapsed time so a slow CI log shows when a command
+        // actually landed, not just when the harness sent it.
+        psi.EnvironmentVariables["DUMMYTARGET_TRACE"] = "1";
 
         _target = Process.Start(psi);
         _target.OutputDataReceived += delegate (object s, DataReceivedEventArgs e)
@@ -188,6 +196,7 @@ internal static class Harness
 
     private static void Send(string command)
     {
+        if (_trace) Console.WriteLine("[{0,7}ms] send {1}", _clock.ElapsedMilliseconds, command);
         _target.StandardInput.WriteLine(command);
         _target.StandardInput.Flush();
         Thread.Sleep(120);
@@ -241,10 +250,11 @@ internal static class Harness
 
         // A timeout is almost always "the command never reached the target", so show what
         // the target did say; otherwise the CI log only proves the expectation failed.
-        Console.WriteLine("  (timeout waiting for \"{0}\"; last target output:)", needle);
+        Console.WriteLine("  (timeout at {0}ms waiting for \"{1}\"; last target output:)",
+                          _clock.ElapsedMilliseconds, needle);
         lock (_output)
         {
-            int first = Math.Max(0, _output.Count - 6);
+            int first = Math.Max(0, _output.Count - 8);
             for (int i = first; i < _output.Count; i++)
                 Console.WriteLine("    | " + _output[i]);
             if (_output.Count == 0) Console.WriteLine("    | (no output captured)");
