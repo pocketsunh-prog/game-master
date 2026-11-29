@@ -1,10 +1,9 @@
 # Build output
 bin/
-*.exe
 *.pdb
 
 # Release packaging output (package.bat)
-dist/
+
 
 # Leftover scratch directory
 tmp/
@@ -12,3 +11,5 @@ tmp/
 # Local tool settings
 .claude/settings.local.json
 /.vs
+*.exe
+.mcp.json
