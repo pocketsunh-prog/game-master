@@ -5,6 +5,7 @@ value, keep filtering as the value changes in-game until one address survives, t
 and overwrite the value — optionally freezing it so the game can't change it back.
 
 Single WinForms app, no dependencies, no SDK required. One 56 KB exe.
+There is also a [Python port with DeepSeek **AI scan**](python/README.md).
 
 ## Download
 
@@ -56,6 +57,34 @@ git push origin v1.0.0
 
 > The in-box compiler only supports **C# 5**: no string interpolation, no `?.`, no `nameof`,
 > no `async`/`await`. Keep to that when editing `src\`.
+
+## Python version (with AI scan)
+
+[`python\`](python/README.md) is a full port of the scanner — same scan engine
+design, same saved-address/freeze/nearby workflow — plus **AI scan**: describe what you
+can see in-game and DeepSeek plans the scan (value type, array order, fallbacks) and runs
+it. Afterwards `ai next "spent 50 gold, now 4150"` picks the right filter.
+
+```
+cd python
+pip install -r requirements.txt
+python -m gamemaster list
+python -m gamemaster ai scan --process chrome --describe "gold 4200, ammo 30/120"
+python -m gamemaster repl --process chrome
+python -m gamemaster gui
+```
+
+Give it a key once:
+
+```
+python -m gamemaster config init     # writes %APPDATA%\GameMaster\config.json
+python -m gamemaster config show     # key is masked
+```
+
+The key can also come from `DEEPSEEK_API_KEY`; `model` and `base_url` live in the same
+config file. The Python build adds `byte`, `int16` and `double` types, stores saves under
+`%APPDATA%\GameMaster\saves`, and ships a tkinter GUI with the AI box on top. Full
+reference: [`python\README.md`](python/README.md).
 
 ## Use
 
@@ -165,6 +194,17 @@ exposes its neighbours -- health, max-health, ammo, max-ammo all found by browsi
 second drives the real `MainForm` via reflection and reads back what the `ListView` actually
 renders, including that the browsed address is highlighted and the view scrolls to it.
 
+The Python port has its own suite (no extra tools beyond `numpy`):
+
+```
+cd python
+python -m unittest discover -s tests -v
+```
+
+It covers scans and filters against an in-memory fake, planner validation and repair, the
+DeepSeek HTTP client against a local mock, config precedence, the saved table, and an
+end-to-end run against `bin\DummyTarget.exe`.
+
 > Identifying services by session 0 alone is **not** sufficient — per-user service hosts
 > (`svchost -k UnistackSvcGroup` and similar) run in the interactive session. The list asks
 > the Service Control Manager for the real set of service pids and falls back to the
@@ -233,6 +273,7 @@ Have an idea that belongs here? Open an issue.
 | `src\SaveData.cs` | Save/load the saved-address table to per-process XML files; `SavedEntry`/`SaveFile` DTOs, byte[]/hex helpers, `SaveData.Save/Load` |
 | `tools\DummyTarget.cs` | Practice target (now also holds a pinned `PlayerStats` record for the nearby probe) |
 | `tests\` | Harness, perf probe, process-list probe, nearby probe, nearby UI probe |
+| `python\` | Python port: scanner, CLI, REPL, tkinter GUI, DeepSeek AI scan, its own tests |
 | `build.bat` | Build with the in-box compiler; `build.bat test` also builds the probes |
 | `package.bat` | Build and zip the two exes plus this README into `dist\` |
 | `.github\workflows\release.yml` | Build and publish that zip on a `v*` tag |

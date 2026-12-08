@@ -13,3 +13,11 @@ tmp/
 /.vs
 *.exe
 .mcp.json
+
+# Python build / runtime
+__pycache__/
+*.py[cod]
+.venv/
+python/config.json
+/config.json
+.pytest_cache/
