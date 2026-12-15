@@ -21,3 +21,7 @@ __pycache__/
 python/config.json
 /config.json
 .pytest_cache/
+
+# Rust build / runtime
+rust/target/
+rust/config.json

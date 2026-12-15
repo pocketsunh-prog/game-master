@@ -1,0 +1,28 @@
+[package]
+name = "gamemaster"
+version = "1.0.0"
+edition = "2021"
+description = "Cheat-Engine-style Windows memory scanner with DeepSeek AI scan planning"
+publish = false
+
+[lib]
+name = "gamemaster"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gamemaster"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"], optional = true }
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"

@@ -86,6 +86,25 @@ config file. The Python build adds `byte`, `int16` and `double` types, stores sa
 `%APPDATA%\GameMaster\saves`, and ships a tkinter GUI with the AI box on top. Full
 reference: [`python\README.md`](python/README.md).
 
+## Rust version (with AI scan)
+
+[`rust\`](rust/README.md) is a native single-binary build of the same scanner — Win32 memory
+access, the same scan engine, DeepSeek AI scan planning, CLI, REPL and an egui window in one
+`gamemaster.exe` (no runtime to install).
+
+```
+cd rust
+cargo build --release
+target\release\gamemaster.exe list
+target\release\gamemaster.exe ai scan --process chrome --describe "gold 4200, ammo 30/120"
+target\release\gamemaster.exe gui
+```
+
+It reads the same DeepSeek config (`%APPDATA%\GameMaster\config.json` or
+`DEEPSEEK_API_KEY`) and the same saved-address files as the Python build. `cargo test` runs
+52 checks, including an end-to-end run against `bin\DummyTarget.exe`. Full reference:
+[`rust\README.md`](rust/README.md).
+
 ## Use
 
 Run `GameMaster.exe`. It requests administrator rights — without them most game
@@ -274,6 +293,7 @@ Have an idea that belongs here? Open an issue.
 | `tools\DummyTarget.cs` | Practice target (now also holds a pinned `PlayerStats` record for the nearby probe) |
 | `tests\` | Harness, perf probe, process-list probe, nearby probe, nearby UI probe |
 | `python\` | Python port: scanner, CLI, REPL, tkinter GUI, DeepSeek AI scan, its own tests |
+| `rust\` | Rust port: scanner, CLI, REPL, egui GUI, DeepSeek AI scan, its own tests |
 | `build.bat` | Build with the in-box compiler; `build.bat test` also builds the probes |
 | `package.bat` | Build and zip the two exes plus this README into `dist\` |
 | `.github\workflows\release.yml` | Build and publish that zip on a `v*` tag |
