@@ -133,6 +133,15 @@ to Windows OCR and still returns the image. It has 23 tools plus the prompt, and
 the Python build's `numpy` dependency. Full tool list, DSH bundle example and the
 "update all abilities to max" walkthrough: [`python\README.md`](python/README.md).
 
+![After maxing every ability with the MCP tools: the ability radar is full](python/mcp-after.png)
+
+A real run with PCSX2WX and *J-League Pro Soccer Club o Tsukurou! 04*: `list_processes` →
+`attach_process` → `capture_screen`; the assistant found the live player record (id 8700, 64 ability
+entries at record+4, 6 bytes each: `current`, `current_max`, `max` as u16 exp) → `apply_edits` dry run
+96/96 → apply 96/96, turning all 384 bytes into `0xFFFF` (level 100) → `hexdump` verified → `capture_screen`
+showed the full radar above (before: [`python/mcp-before.png`](python/mcp-before.png)). The tool calls and
+the full walkthrough are in [`python\README.md`](python/README.md).
+
 ## Use
 
 Run `GameMaster.exe`. It requests administrator rights — without them most game

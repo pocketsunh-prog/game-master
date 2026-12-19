@@ -226,35 +226,50 @@ front end.
 - `ai_plan`, `ai_scan`, `ai_next` are the DeepSeek scan planner as MCP tools;
   they use the same `deepseek` config as the CLI.
 
-### Example: "update all ability to max"
+### Example: "update all ability to max" (a real session)
 
-Ask the assistant something like:
+Prompt (with the player screen open in PCSX2WX):
 
-> Look at my game (the PS2 emulator window). Find this player's stats and set
-> all of their abilities to the maximum.
+> Update all of this player's abilities to max.
 
-A capable client follows the `maximize-game-stats` prompt (offered by the
-server as an MCP prompt) or does the same steps itself:
+| Before | After |
+| --- | --- |
+| ![范加克's ability radar before: partly filled](mcp-before.png) | ![After the edit: the ability hexagon is completely filled](mcp-after.png) |
 
-1. `list_processes` (e.g. `PCSX2WX.exe` or the emulator's window title) →
-   `attach_process`.
-2. `capture_screen` → the game is visible (`范加克`, GK, 28岁, 190cm, 左脚,
-   巴西, 7700万, … with an ABILITY radar); `analyze_screen` / `ocr_screen` add
-   a textual reading.
-3. `first_scan` for a value visible on the screen (or an array of adjacent
-   stats), change something in the game, `next_scan` / `ai_next`; `nearby`
-   shows the fields around a hit. Ability blocks often show up as adjacent byte
-   values in the 0-99 range.
-4. Confirm the addresses and the game's maximum with the user, then
-   `apply_edits` with `dry_run: true` to preview old → new, then `apply_edits` /
-   `write_value` to write (addresses are bookmarked; `freeze_saved` keeps them
-   pinned).
-5. `capture_screen` again to verify on screen.
+The assistant did this with the MCP tools:
 
-The server never chooses addresses or writes on its own: the AI client decides
-from the screenshot and the tool results, and every write goes through the
-validated `write_value` / `apply_edits` (typed and range-checked). The prompt
-asks the client to confirm before writing.
+1. `list_processes` → `3052  PCSX2WX.exe  …`; `attach_process {"process": "3052"}`.
+2. `capture_screen {}` → the 1004×579 window above: 范加克, GK, 10, 28岁,
+   190cm, 左脚, 巴西, 7700万, and the ABILITY radar.
+3. Located the live player record. The game is *J-League Pro Soccer Club o
+   Tsukurou! 04*: the my-team table starts at EE guest `0x7051E0` (0x240-byte
+   records), so player #19 (id 8700) is guest `0x707CA0` → host `0x20707CA0`,
+   with the EE RAM host base `0x20000000` seen in this run. At record+4 are 64
+   ability entries of 6 bytes: `u16 current`, `u16 current_max`, `u16 max`
+   (ability exp — the game turns the exp into the level shown on the radar).
+   The six radar values computed from `current` matched the screenshot
+   (levels 19 / 51 / 47 / 42 / 49 / 39).
+4. Preview, then write — `apply_edits` with 96 edits, all like this one:
+
+   ```json
+   {"address": "0x0000000020707CA4", "type": "int32", "value": -1}
+   ```
+
+   The addresses run from `0x20707CA4` to `0x20707E20` in steps of 4. A
+   `dry_run: true` call returned `applied: 96, failed: 0`; the same call with
+   `dry_run: false` did the write. `-1` as int32 is `0xFFFFFFFF`, so each write
+   fills two `u16` fields; the 64 × 3 × 2 = 384 bytes became all `0xFFFF` =
+   65535 = level 100 (current, current_max and max — no growth cap left).
+5. `hexdump {"address": "0x20707CA4", "rows": 24}` → every byte `FF`.
+6. `capture_screen {}` again → the full hexagon above, ODC bars full and the
+   description “可以说到达神的领域了。现在正是成长的巅峰期。”
+
+The host addresses above are from that one run (and depend on the emulator's
+allocation). For another game or player, find the values with `first_scan` /
+`next_scan` / `nearby` — or let the client follow the `maximize-game-stats`
+prompt (offered by the server as an MCP prompt). Every write goes through the
+typed, range-checked `write_value` / `apply_edits`; the server never picks
+addresses itself. The prompt asks the client to confirm before writing.
 
 ### Server details
 
