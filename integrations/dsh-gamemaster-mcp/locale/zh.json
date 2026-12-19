@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Game Master MCP",
+    "description": "连接 Game Master 内存扫描器作为 MCP 服务器：截取游戏画面、用 AI 或 OCR 分析、扫描内存并修改数值（例如把球员的所有能力改到最大值）。",
+    "detail": "docs/DETAIL.md"
+  }
+}

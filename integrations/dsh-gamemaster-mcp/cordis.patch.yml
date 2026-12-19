@@ -1,0 +1,17 @@
+- insert:
+    - id: gamemaster-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: gamemaster
+        transport: stdio
+        command: C:/Python314/python.exe
+        args:
+          - D:/dev/game-master/python/mcp_server.py
+        cwd: D:/dev/game-master/python
+        env:
+          APPDATA: C:/Users/Daniel/AppData/Roaming
+          PYTHONPATH: C:/Users/Daniel/AppData/Roaming/Python/Python314/site-packages
+        toolCallTimeoutMs: 300000
+        startupTimeoutMs: 60000
+        failOnStartupError: true
+        toolLoading: eager

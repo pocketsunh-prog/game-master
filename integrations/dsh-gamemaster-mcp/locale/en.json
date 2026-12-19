@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Game Master MCP",
+    "description": "Connects the Game Master memory scanner as an MCP server: capture the game screen, analyse it with AI or OCR, scan memory and edit values (for example set all of a player's abilities to max).",
+    "detail": "docs/DETAIL.md"
+  }
+}
