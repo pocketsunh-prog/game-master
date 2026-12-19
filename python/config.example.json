@@ -5,5 +5,11 @@
     "base_url": "https://api.deepseek.com",
     "timeout_seconds": 60,
     "temperature": 0
+  },
+  "vision": {
+    "api_key": "",
+    "model": "",
+    "base_url": "",
+    "timeout_seconds": 60
   }
 }

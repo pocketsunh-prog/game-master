@@ -15,3 +15,6 @@ gamemaster = "gamemaster.cli:main"
 
 [tool.setuptools]
 packages = ["gamemaster"]
+
+[tool.setuptools.package-data]
+gamemaster = ["ocr.ps1"]

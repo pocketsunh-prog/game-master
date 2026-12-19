@@ -234,6 +234,34 @@ class Session:
         self.save_table()
         return entry
 
+    def write_address(
+        self, address: int, stype: "ScanType | str", value_text: str, label: str = ""
+    ) -> tuple[SavedEntry, str | None]:
+        """Write an arbitrary address, bookmark it and return (entry, old value)."""
+        self._require_attached()
+        chosen = ScanType.parse(stype)
+        data = parse_value(chosen, value_text)
+        old = self.memory.read(address, chosen.size)
+        old_text = (
+            format_value(chosen, old)
+            if old is not None and len(old) >= chosen.size
+            else None
+        )
+        if not self.memory.write(address, data):
+            raise ProcessError(
+                f"Write failed at 0x{address:X}. The page may be protected or gone."
+            )
+        entry = self._upsert(address, chosen, format_value(chosen, data), label=label)
+        self.save_table()
+        return entry, old_text
+
+    def detach(self) -> None:
+        if self.memory.is_attached:
+            self.save_table()
+            self.memory.detach()
+        self.results = None
+        self.saved = []
+
     def _upsert(
         self, address: int, stype: ScanType, text: str, label: str = ""
     ) -> SavedEntry:

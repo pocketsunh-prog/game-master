@@ -99,8 +99,47 @@ class ConfigTests(unittest.TestCase):
 
     def test_default_path_uses_appdata(self):
         with mock.patch.dict(os.environ, {"APPDATA": self.temp.name}):
-            path = default_config_path()
+            with mock.patch.dict(os.environ, {"GAMEMASTER_DATA_DIR": ""}, clear=False):
+                os.environ.pop("GAMEMASTER_DATA_DIR", None)
+                path = default_config_path()
         self.assertEqual(path, Path(self.temp.name) / "GameMaster" / "config.json")
+
+    def test_data_dir_override(self):
+        from gamemaster.config import appdata_dir
+
+        with mock.patch.dict(os.environ, {"GAMEMASTER_DATA_DIR": self.temp.name}):
+            self.assertEqual(appdata_dir(), Path(self.temp.name))
+
+    def test_vision_inherits_deepseek_key_and_url(self):
+        self.write(
+            {
+                "deepseek": {
+                    "api_key": "sk-abc",
+                    "base_url": "https://example.test",
+                    "timeout_seconds": 30,
+                },
+                "vision": {"model": "gpt-4o-mini"},
+            }
+        )
+        config = load_config(self.path)
+        self.assertEqual(config.vision.model, "gpt-4o-mini")
+        self.assertEqual(config.vision.api_key, "sk-abc")
+        self.assertEqual(config.vision.base_url, "https://example.test")
+        self.assertEqual(config.vision.timeout, 30)
+
+    def test_vision_own_key_and_env_override(self):
+        self.write(
+            {
+                "deepseek": {"api_key": "sk-deepseek"},
+                "vision": {"api_key": "sk-vision", "model": "vl", "base_url": "https://v.test"},
+            }
+        )
+        config = load_config(self.path)
+        self.assertEqual(config.vision.api_key, "sk-vision")
+        self.assertEqual(config.vision.base_url, "https://v.test")
+        with mock.patch.dict(os.environ, {"GAMEMASTER_VISION_MODEL": "other-vl"}):
+            config = load_config(self.path)
+        self.assertEqual(config.vision.model, "other-vl")
 
 
 if __name__ == "__main__":

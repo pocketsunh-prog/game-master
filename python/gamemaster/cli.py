@@ -262,6 +262,10 @@ def cmd_config(args) -> int:
     print(f"base_url    : {settings.base_url}")
     print(f"timeout     : {settings.timeout:g}s")
     print(f"temperature : {settings.temperature:g}")
+    vision = config.vision
+    print(f"vision model: {vision.model or '(not set)'}")
+    print(f"vision key  : {vision.masked_key()}")
+    print(f"vision url  : {vision.base_url or '(inherits deepseek)'}")
     return 0
 
 

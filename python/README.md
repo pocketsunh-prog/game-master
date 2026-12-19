@@ -22,6 +22,9 @@ dump are all here too.
 - **AI scan** (`ai scan`, `ai next`, the GUI's description box): DeepSeek turns
   a description into a read-only scan plan and, later, picks the right filter
   for how the number changed.
+- **MCP server** (`mcp_server.py`): lets an AI assistant capture the screen,
+  read the game with a vision model or Windows OCR, scan the process and edit
+  values — e.g. set all of a player's abilities to max.
 - Three front ends: **CLI**, **REPL**, **tkinter GUI**.
 
 ## Requirements
@@ -134,6 +137,141 @@ Its answer is validated against the type's range, and nothing it says is used
 as an address or a write. A bad plan wastes a scan; it cannot corrupt the game.
 The API key is read only from your config/env and is never printed.
 
+## MCP server (AI agent: capture screen -> analyze -> edit)
+
+`python\mcp_server.py` is a stdio **Model Context Protocol** server that exposes
+Game Master to an AI assistant (Claude Desktop, Claude Code, Cursor, DeepSeek
+Harness, any MCP client). The assistant can look at the game screen, read the
+numbers and stats with a vision model or Windows OCR, find them in memory and
+edit them — for example "set all of this player's abilities to max".
+
+It needs no extra packages: the same `numpy` plus the standard library as the
+scanner.
+
+### Connect
+
+Add the server to your MCP client. For JSON-configured clients (Claude Desktop,
+Claude Code `.mcp.json`, Cursor):
+
+```json
+{
+  "mcpServers": {
+    "gamemaster": {
+      "command": "python",
+      "args": ["D:\\dev\\game-master\\python\\mcp_server.py"]
+    }
+  }
+}
+```
+
+[`mcp.example.json`](mcp.example.json) is the same file. `gamemaster-mcp.bat` is
+a convenience launcher for clients that prefer a command over args.
+
+For **DeepSeek Harness (DSH)**, a configuration-only bundle inserts the built-in
+MCP client (`@deepseek-ai/dsh-mcp-client`):
+
+```yaml
+- insert:
+    - id: gamemaster-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: gamemaster
+        transport: stdio
+        command: python
+        args:
+          - D:\dev\game-master\python\mcp_server.py
+        cwd: D:\dev\game-master\python
+        failOnStartupError: true
+```
+
+Run the MCP client (or at least the Python process) **as administrator** when
+the game runs elevated; otherwise `OpenProcess` fails as with every Game Master
+front end.
+
+### Tools
+
+| Group | Tools |
+| --- | --- |
+| Process / session | `list_processes`, `session_status`, `attach_process`, `detach_process`, `set_type` |
+| Scan | `first_scan`, `next_scan`, `get_results`, `nearby`, `hexdump` |
+| Edit | `write_value`, `apply_edits` (batch, `dry_run`), `save_address`, `list_saved`, `write_saved`, `freeze_saved`, `remove_saved` |
+| Screen / AI | `capture_screen`, `ocr_screen`, `analyze_screen`, `ai_plan`, `ai_scan`, `ai_next` |
+
+- `capture_screen` returns the PNG both as an **MCP image content block** (so a
+  multimodal client model can look at it directly) and as a saved file. By
+  default (`window: "auto"`) it captures the attached process's main window
+  client area; `window: "screen"` captures the whole virtual desktop, or pass a
+  pid/name/title or `region: [x, y, w, h]`.
+- `ocr_screen` reads on-screen text with Windows' built-in OCR (through
+  PowerShell; no extra software). Useful for UI labels even when the model
+  cannot see images.
+- `analyze_screen` asks a vision model about the screenshot and returns its
+  analysis plus the image. If no vision model is configured, it falls back to
+  OCR. The `[vision]` model is any OpenAI-compatible multimodal endpoint:
+
+  ```json
+  "vision": {
+    "api_key": "",
+    "model": "",
+    "base_url": "",
+    "timeout_seconds": 60
+  }
+  ```
+
+  Leave `api_key` / `base_url` empty to inherit `deepseek.api_key` /
+  `deepseek.base_url`; set `model` to a vision-capable model (for example
+  `gpt-4o-mini` with `base_url` `https://api.openai.com/v1` and its own key).
+  Environment overrides: `GAMEMASTER_VISION_MODEL`, `GAMEMASTER_VISION_API_KEY`,
+  `GAMEMASTER_VISION_BASE_URL`, `GAMEMASTER_VISION_TIMEOUT`.
+- `ai_plan`, `ai_scan`, `ai_next` are the DeepSeek scan planner as MCP tools;
+  they use the same `deepseek` config as the CLI.
+
+### Example: "update all ability to max"
+
+Ask the assistant something like:
+
+> Look at my game (the PS2 emulator window). Find this player's stats and set
+> all of their abilities to the maximum.
+
+A capable client follows the `maximize-game-stats` prompt (offered by the
+server as an MCP prompt) or does the same steps itself:
+
+1. `list_processes` (e.g. `PCSX2WX.exe` or the emulator's window title) →
+   `attach_process`.
+2. `capture_screen` → the game is visible (`范加克`, GK, 28岁, 190cm, 左脚,
+   巴西, 7700万, … with an ABILITY radar); `analyze_screen` / `ocr_screen` add
+   a textual reading.
+3. `first_scan` for a value visible on the screen (or an array of adjacent
+   stats), change something in the game, `next_scan` / `ai_next`; `nearby`
+   shows the fields around a hit. Ability blocks often show up as adjacent byte
+   values in the 0-99 range.
+4. Confirm the addresses and the game's maximum with the user, then
+   `apply_edits` with `dry_run: true` to preview old → new, then `apply_edits` /
+   `write_value` to write (addresses are bookmarked; `freeze_saved` keeps them
+   pinned).
+5. `capture_screen` again to verify on screen.
+
+The server never chooses addresses or writes on its own: the AI client decides
+from the screenshot and the tool results, and every write goes through the
+validated `write_value` / `apply_edits` (typed and range-checked). The prompt
+asks the client to confirm before writing.
+
+### Server details
+
+- Protocol: MCP stdio, newline-delimited JSON-RPC 2.0; supported protocol
+  versions 2024-11-05 through 2025-11-25 (`2025-06-18` default). Capabilities:
+  `tools` and `prompts`.
+- Tools are annotated (`readOnlyHint` for inspection, `destructiveHint` for
+  writes) so clients can prompt for confirmation.
+- Screenshots are saved under `%TEMP%\gamemaster-mcp\screens` unless `path` is
+  given. The server only captures when asked; `analyze_screen` also returns the
+  image to the client by default (`include_image: false` to omit it).
+- `GAMEMASTER_DATA_DIR` overrides the data directory (`%APPDATA%\GameMaster`)
+  for config, saves and screenshot defaults — handy for portable or sandboxed
+  runs.
+- Unknown tool or execution errors are returned as MCP tool results with
+  `isError: true`; the stdio loop keeps running.
+
 ## REPL commands
 
 | Command | Meaning |
@@ -197,6 +335,14 @@ python -m unittest discover -s tests -v
 - `test_config.py` / `test_saves.py` - config precedence and the saved table.
 - `test_e2e.py` - attaches to `bin\DummyTarget.exe`, scans, filters, writes and
   checks the target's own output (skipped when the exe is not built).
+- `test_screenshot.py` - PNG encoding and a real region capture (skipped
+  without a desktop).
+- `test_mcp_server.py` - MCP handshake, 23 tools, prompts, a stdio workflow that
+  scans/edits `DummyTarget.exe` through the server (including bulk edits that
+  reach the target), `capture_screen`, OCR, and `ai_plan`/`analyze_screen`
+  against a mock AI server plus the OCR fallback.
+
+Run everything with `cd python && python -m unittest discover -s tests`.
 
 ## Troubleshooting
 

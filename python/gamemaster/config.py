@@ -9,7 +9,10 @@ Search order (first hit wins):
 Environment variables override individual fields of the loaded file, so a key
 can be kept out of the file entirely:
   ``DEEPSEEK_API_KEY``, ``GAMEMASTER_MODEL``, ``GAMEMASTER_BASE_URL``,
-  ``GAMEMASTER_TIMEOUT``.
+  ``GAMEMASTER_TIMEOUT``;
+  ``GAMEMASTER_VISION_API_KEY``, ``GAMEMASTER_VISION_MODEL``,
+  ``GAMEMASTER_VISION_BASE_URL``, ``GAMEMASTER_VISION_TIMEOUT``.
+``GAMEMASTER_DATA_DIR`` overrides the data directory (%APPDATA%\\GameMaster).
 """
 
 from __future__ import annotations
@@ -31,12 +34,44 @@ EXAMPLE_CONFIG = {
         "base_url": DEFAULT_BASE_URL,
         "timeout_seconds": DEFAULT_TIMEOUT,
         "temperature": 0,
-    }
+    },
+    "vision": {
+        "api_key": "",
+        "model": "",
+        "base_url": "",
+        "timeout_seconds": DEFAULT_TIMEOUT,
+    },
 }
 
 
 class ConfigError(RuntimeError):
     pass
+
+
+@dataclass
+class VisionSettings:
+    """An OpenAI-compatible vision model for screenshot analysis.
+
+    Empty api_key / base_url inherit the ``deepseek`` section, so a provider
+    that offers both text and vision models needs only ``model`` set here.
+    """
+
+    api_key: str = ""
+    model: str = ""
+    base_url: str = ""
+    timeout: float = DEFAULT_TIMEOUT
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key.strip() and self.model.strip())
+
+    def masked_key(self) -> str:
+        key = self.api_key.strip()
+        if not key:
+            return "(not set)"
+        if len(key) <= 8:
+            return key[0] + "*" * (len(key) - 1)
+        return f"{key[:6]}...{key[-4:]}"
 
 
 @dataclass
@@ -63,11 +98,21 @@ class DeepSeekSettings:
 @dataclass
 class Config:
     deepseek: DeepSeekSettings = field(default_factory=DeepSeekSettings)
+    vision: VisionSettings = field(default_factory=VisionSettings)
     source: Path | None = None
     searched: list[Path] = field(default_factory=list)
 
 
 def appdata_dir() -> Path:
+    """GameMaster's data directory (saves, config, screenshots).
+
+    ``GAMEMASTER_DATA_DIR`` overrides the default so the app can be pointed at a
+    portable or sandboxed location without changing APPDATA (which Python also
+    uses to find user site-packages).
+    """
+    override = os.environ.get("GAMEMASTER_DATA_DIR")
+    if override:
+        return Path(override).expanduser()
     root = os.environ.get("APPDATA")
     if root:
         return Path(root) / "GameMaster"
@@ -155,7 +200,44 @@ def load_config(explicit: str | os.PathLike | None = None) -> Config:
             os.environ["GAMEMASTER_TIMEOUT"], settings.timeout, "GAMEMASTER_TIMEOUT"
         )
 
-    return Config(deepseek=settings, source=path, searched=searched)
+    # Vision model: any OpenAI-compatible endpoint. Empty key/base inherit the
+    # deepseek settings above, so one provider can serve both models.
+    vision_section = data.get("vision", {})
+    if not isinstance(vision_section, dict):
+        raise ConfigError("The 'vision' section must be a JSON object.")
+    vision = VisionSettings(
+        api_key=str(vision_section.get("api_key", "") or ""),
+        model=str(vision_section.get("model", "") or ""),
+        base_url=str(vision_section.get("base_url", "") or ""),
+        timeout=_number(
+            vision_section.get("timeout_seconds", settings.timeout),
+            settings.timeout,
+            "vision.timeout_seconds",
+        ),
+    )
+    if not vision.api_key:
+        vision.api_key = settings.api_key
+    if not vision.base_url:
+        vision.base_url = settings.base_url
+    if os.environ.get("GAMEMASTER_VISION_API_KEY"):
+        vision.api_key = os.environ["GAMEMASTER_VISION_API_KEY"]
+    if os.environ.get("GAMEMASTER_VISION_MODEL"):
+        vision.model = os.environ["GAMEMASTER_VISION_MODEL"]
+    if os.environ.get("GAMEMASTER_VISION_BASE_URL"):
+        vision.base_url = os.environ["GAMEMASTER_VISION_BASE_URL"]
+    if os.environ.get("GAMEMASTER_VISION_TIMEOUT"):
+        vision.timeout = _number(
+            os.environ["GAMEMASTER_VISION_TIMEOUT"],
+            vision.timeout,
+            "GAMEMASTER_VISION_TIMEOUT",
+        )
+
+    return Config(
+        deepseek=settings,
+        vision=vision,
+        source=path,
+        searched=searched,
+    )
 
 
 def write_example_config(path: str | os.PathLike | None = None,

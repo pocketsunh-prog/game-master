@@ -105,6 +105,34 @@ It reads the same DeepSeek config (`%APPDATA%\GameMaster\config.json` or
 52 checks, including an end-to-end run against `bin\DummyTarget.exe`. Full reference:
 [`rust\README.md`](rust/README.md).
 
+## MCP server: let an AI see the game, scan it and edit it
+
+[`python\mcp_server.py`](python/README.md) is a stdio **Model Context Protocol** server that
+gives an AI assistant the whole loop: `capture_screen` returns the game window as an image,
+`analyze_screen` / `ocr_screen` read the visible stats with a vision model or Windows OCR,
+`first_scan` / `next_scan` / `nearby` locate them in memory, and `write_value` /
+`apply_edits` change them — for example set every ability of the player on screen to its
+maximum. A `maximize-game-stats` prompt describes the safe workflow (confirm targets and the
+game's maximum value, preview with `dry_run` first).
+
+```json
+{
+  "mcpServers": {
+    "gamemaster": {
+      "command": "python",
+      "args": ["D:\\dev\\game-master\\python\\mcp_server.py"]
+    }
+  }
+}
+```
+
+The server shares `%APPDATA%\GameMaster\config.json` with the Python build: `deepseek` for
+`ai_plan` / `ai_scan` / `ai_next` and an optional `vision` section (any OpenAI-compatible
+multimodal model) for `analyze_screen`; without a vision model `analyze_screen` falls back
+to Windows OCR and still returns the image. It has 23 tools plus the prompt, and needs only
+the Python build's `numpy` dependency. Full tool list, DSH bundle example and the
+"update all abilities to max" walkthrough: [`python\README.md`](python/README.md).
+
 ## Use
 
 Run `GameMaster.exe`. It requests administrator rights — without them most game
@@ -292,7 +320,7 @@ Have an idea that belongs here? Open an issue.
 | `src\SaveData.cs` | Save/load the saved-address table to per-process XML files; `SavedEntry`/`SaveFile` DTOs, byte[]/hex helpers, `SaveData.Save/Load` |
 | `tools\DummyTarget.cs` | Practice target (now also holds a pinned `PlayerStats` record for the nearby probe) |
 | `tests\` | Harness, perf probe, process-list probe, nearby probe, nearby UI probe |
-| `python\` | Python port: scanner, CLI, REPL, tkinter GUI, DeepSeek AI scan, its own tests |
+| `python\` | Python port: scanner, CLI, REPL, tkinter GUI, DeepSeek AI scan, MCP server (screen capture + AI analysis + editing), its own tests |
 | `rust\` | Rust port: scanner, CLI, REPL, egui GUI, DeepSeek AI scan, its own tests |
 | `build.bat` | Build with the in-box compiler; `build.bat test` also builds the probes |
 | `package.bat` | Build and zip the two exes plus this README into `dist\` |
